@@ -1,0 +1,266 @@
+# Copyright (c) 2026 Brandweerrooster
+# SPDX-License-Identifier: MIT
+
+"""API Client for Brandweerrooster."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import socket
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
+from typing import Any
+from urllib.parse import urlencode
+
+import aiohttp
+
+BASE_URL = "https://www.brandweerrooster.nl/api/v2"
+OAUTH_TOKEN_URL = "https://www.brandweerrooster.nl/oauth/token"  # noqa: S105
+
+
+class BrandweerroosterApiClientError(Exception):
+    """Exception to indicate a general API error."""
+
+
+class BrandweerroosterApiClientCommunicationError(
+    BrandweerroosterApiClientError,
+):
+    """Exception to indicate a communication error."""
+
+
+class BrandweerroosterApiClientAuthenticationError(
+    BrandweerroosterApiClientError,
+):
+    """Exception to indicate an authentication error."""
+
+
+class BrandweerroosterApiClientRateLimitError(
+    BrandweerroosterApiClientCommunicationError,
+):
+    """Exception to indicate the API is rate limiting us."""
+
+    def __init__(self, message: str, retry_after: int | None = None) -> None:
+        """Store the backoff period requested by the API."""
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _parse_retry_after(response: aiohttp.ClientResponse) -> int:
+    """Return the backoff period (whole seconds) from the Retry-After header."""
+    value: float | None = None
+    retry_after = response.headers.get("Retry-After")
+    if retry_after is not None:
+        with suppress(ValueError):
+            value = float(retry_after)
+    if value is not None and math.isfinite(value) and value >= 0:
+        return math.ceil(value)
+    return 60
+
+
+def _verify_response_or_raise(response: aiohttp.ClientResponse) -> None:
+    """Verify that the response is valid."""
+    if response.status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+        msg = "Invalid credentials or expired token"
+        raise BrandweerroosterApiClientAuthenticationError(msg)
+    if response.status == HTTPStatus.TOO_MANY_REQUESTS:
+        msg = "Rate limited by the API"
+        raise BrandweerroosterApiClientRateLimitError(
+            msg,
+            retry_after=_parse_retry_after(response),
+        )
+    response.raise_for_status()
+
+
+@dataclass
+class BrandweerroosterTokens:
+    """OAuth2 tokens for Brandweerrooster."""
+
+    access_token: str | None = None
+    refresh_token: str | None = None
+    expires_at: datetime | None = None
+
+
+class BrandweerroosterApiClient:
+    """Asynchronous API Client for Brandweerrooster."""
+
+    def __init__(
+        self,
+        username: str,
+        password: str,
+        session: aiohttp.ClientSession,
+        tokens: BrandweerroosterTokens | None = None,
+    ) -> None:
+        """Initialize the API client."""
+        self._username = username
+        self._password = password
+        self._session = session
+        self._tokens = tokens or BrandweerroosterTokens()
+
+    @property
+    def tokens(self) -> BrandweerroosterTokens:
+        """Return the current OAuth2 tokens."""
+        return self._tokens
+
+    async def async_authenticate(self) -> dict[str, Any]:
+        """Authenticate using OAuth2 password grant and store tokens."""
+        payload = {
+            "grant_type": "password",
+            "username": self._username,
+            "password": self._password,
+        }
+        return await self._request_oauth_token(payload)
+
+    async def async_refresh_token(self) -> dict[str, Any]:
+        """Refresh the access token using the stored refresh token."""
+        if not self._tokens.refresh_token:
+            return await self.async_authenticate()
+
+        payload = {
+            "grant_type": "refresh_token",
+            "refresh_token": self._tokens.refresh_token,
+        }
+        try:
+            return await self._request_oauth_token(payload)
+        except BrandweerroosterApiClientAuthenticationError:
+            # Fallback to full password login if refresh token was revoked/expired
+            return await self.async_authenticate()
+
+    async def _request_oauth_token(self, payload: dict[str, str]) -> dict[str, Any]:
+        """Perform an OAuth2 token request."""
+        try:
+            async with asyncio.timeout(10):
+                response = await self._session.post(
+                    url=OAUTH_TOKEN_URL,
+                    data=payload,
+                )
+                _verify_response_or_raise(response)
+                token_data: dict[str, Any] = await response.json()
+        except TimeoutError as exception:
+            msg = f"Timeout during OAuth2 token request - {exception}"
+            raise BrandweerroosterApiClientCommunicationError(msg) from exception
+        except (aiohttp.ClientError, socket.gaierror) as exception:
+            msg = f"Communication error during OAuth2 token request - {exception}"
+            raise BrandweerroosterApiClientCommunicationError(msg) from exception
+
+        self._tokens.access_token = token_data.get("access_token")
+        if "refresh_token" in token_data:
+            self._tokens.refresh_token = token_data["refresh_token"]
+
+        expires_in = int(token_data.get("expires_in", 1209600))
+        # Refresh 5 minutes early to avoid edge-case expirations
+        self._tokens.expires_at = datetime.now(UTC) + timedelta(
+            seconds=max(expires_in - 300, 60)
+        )
+        return token_data
+
+    async def _ensure_valid_token(self) -> None:
+        """Ensure we have a valid access token before making an API request."""
+        if not self._tokens.access_token:
+            await self.async_authenticate()
+            return
+
+        if self._tokens.expires_at and datetime.now(UTC) >= self._tokens.expires_at:
+            await self.async_refresh_token()
+
+    async def async_get_current_user(self) -> dict[str, Any]:
+        """Get the currently authenticated user profile and memberships."""
+        return await self._api_wrapper(
+            method="GET",
+            endpoint="/users/current",
+        )
+
+    async def async_get_incidents(
+        self,
+        page: int = 1,
+        per_page: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Get recent and active incidents."""
+        params = urlencode({"page": page, "per_page": per_page})
+        return await self._api_wrapper(
+            method="GET",
+            endpoint=f"/incidents?{params}",
+        )
+
+    async def async_get_membership_schedule(
+        self,
+        membership_id: int,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Get combined schedule (availability) aligned to start of day."""
+        now = datetime.now().astimezone()
+        start = (start_time or now).replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0,
+        )
+        end = (end_time or (start + timedelta(days=1))).replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0,
+        )
+
+        params = urlencode(
+            {
+                "start_time": start.isoformat(),
+                "end_time": end.isoformat(),
+            }
+        )
+        return await self._api_wrapper(
+            method="GET",
+            endpoint=f"/memberships/{membership_id}/combined_schedule?{params}",
+        )
+
+    async def _api_wrapper(
+        self,
+        method: str,
+        endpoint: str,
+        data: dict[str, Any] | None = None,
+        *,
+        retry_on_auth_error: bool = True,
+    ) -> Any:
+        """Execute an authenticated request against the Brandweerrooster API."""
+        await self._ensure_valid_token()
+
+        url = f"{BASE_URL}{endpoint}"
+        headers = {
+            "Authorization": f"Bearer {self._tokens.access_token}",
+            "Accept": "application/json",
+        }
+
+        try:
+            async with asyncio.timeout(10):
+                response = await self._session.request(
+                    method=method,
+                    url=url,
+                    headers=headers,
+                    json=data,
+                )
+                if response.status == HTTPStatus.UNAUTHORIZED and retry_on_auth_error:
+                    await self.async_refresh_token()
+                    return await self._api_wrapper(
+                        method=method,
+                        endpoint=endpoint,
+                        data=data,
+                        retry_on_auth_error=False,
+                    )
+
+                _verify_response_or_raise(response)
+                return await response.json()
+
+        except TimeoutError as exception:
+            msg = f"Timeout error fetching {endpoint} - {exception}"
+            raise BrandweerroosterApiClientCommunicationError(msg) from exception
+        except (aiohttp.ClientError, socket.gaierror) as exception:
+            msg = f"Error fetching {endpoint} - {exception}"
+            raise BrandweerroosterApiClientCommunicationError(msg) from exception
+        except BrandweerroosterApiClientError:
+            raise
+        except Exception as exception:
+            msg = f"Unexpected error calling {endpoint} - {exception}"
+            raise BrandweerroosterApiClientError(msg) from exception

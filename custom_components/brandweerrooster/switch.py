@@ -1,4 +1,4 @@
-"""Switch platform for integration_blueprint."""
+"""Switch platform for Brandweerrooster."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 
 ENTITY_DESCRIPTIONS = (
     SwitchEntityDescription(
-        key="integration_blueprint",
-        name="Integration Switch",
+        key="brandweerrooster",
+        name="Brandweerrooster Switch",
         icon="mdi:format-quote-close",
     ),
 )
@@ -31,7 +31,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the switch platform."""
     async_add_entities(
-        IntegrationBlueprintSwitch(
+        BrandweerroosterSwitch(
             coordinator=entry.runtime_data.coordinator,
             entity_description=entity_description,
         )
@@ -39,8 +39,8 @@ async def async_setup_entry(
     )
 
 
-class IntegrationBlueprintSwitch(IntegrationBlueprintEntity, SwitchEntity):
-    """integration_blueprint switch class."""
+class BrandweerroosterSwitch(IntegrationBlueprintEntity, SwitchEntity):
+    """Brandweerrooster switch class."""
 
     def __init__(
         self,

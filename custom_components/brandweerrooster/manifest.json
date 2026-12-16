@@ -1,0 +1,14 @@
+{
+  "domain": "brandweerrooster",
+  "name": "Brandweerrooster",
+  "codeowners": [
+    "@kdjager"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/kdjager/ha-brandweerrooster",
+  "integration_type": "service",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/kdjager/ha-brandweerrooster/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
