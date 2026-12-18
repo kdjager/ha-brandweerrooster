@@ -226,6 +226,14 @@ class BrandweerroosterApiClient:
             endpoint="/groups",
         )
 
+    async def async_get_incident(self, incident_id: int) -> dict[str, Any]:
+        """Get full details (including address and coordinates) for one incident."""
+        result: dict[str, Any] = await self._api_wrapper(
+            method="GET",
+            endpoint=f"/incidents/{incident_id}",
+        )
+        return result
+
     async def async_get_incidents(
         self,
         page: int = 1,

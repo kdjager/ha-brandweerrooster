@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import asyncio
+import math
+import re
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -60,6 +62,13 @@ _UNAVAILABLE_TYPES = frozenset({"unavailable", "absent", "leave", "off_duty"})
 _AVAILABLE_TYPES = frozenset(
     {"available", "standby_duty", "on_duty", "duty", "recurring"}
 )
+_COORDINATES_PAIR_RE = re.compile(
+    r"^\s*(-?\d+(?:\.\d+)?)\s*[,;]\s*(-?\d+(?:\.\d+)?)\s*$"
+)
+_EARTH_RADIUS_KM = 6371.0
+_MAX_LATITUDE = 90.0
+_MAX_LONGITUDE = 180.0
+_COORDINATE_PAIR_LEN = 2
 
 
 def _parse_iso_datetime(raw: Any) -> datetime | None:
@@ -240,11 +249,154 @@ def _extract_my_response_status(
     return fallback_status
 
 
+def _validate_coordinates(
+    latitude: float | None,
+    longitude: float | None,
+) -> tuple[float, float] | None:
+    """Validate and return finite WGS84 coordinates, or None."""
+    if latitude is None or longitude is None:
+        return None
+    if not (math.isfinite(latitude) and math.isfinite(longitude)):
+        return None
+    if not (-_MAX_LATITUDE <= latitude <= _MAX_LATITUDE):
+        return None
+    if not (-_MAX_LONGITUDE <= longitude <= _MAX_LONGITUDE):
+        return None
+    return (latitude, longitude)
+
+
+def _extract_coords_from_mapping(mapping: Any) -> tuple[float, float] | None:
+    """Extract validated (latitude, longitude) from a dict-like mapping."""
+    if not isinstance(mapping, dict):
+        return None
+    raw_lat = mapping.get("latitude", mapping.get("lat"))
+    raw_lon = mapping.get(
+        "longitude",
+        mapping.get("lng", mapping.get("lon")),
+    )
+    return _validate_coordinates(
+        _optional_float(raw_lat),
+        _optional_float(raw_lon),
+    )
+
+
+def _extract_coords_from_location(raw_location: Any) -> tuple[float, float] | None:
+    """Extract coordinates from a location dict, sequence, or coordinate string."""
+    if isinstance(raw_location, dict):
+        return _extract_coords_from_mapping(raw_location)
+    if isinstance(raw_location, list | tuple) and (
+        len(raw_location) == _COORDINATE_PAIR_LEN
+    ):
+        return _validate_coordinates(
+            _optional_float(raw_location[0]),
+            _optional_float(raw_location[1]),
+        )
+    if isinstance(raw_location, str):
+        match = _COORDINATES_PAIR_RE.match(raw_location)
+        if match is not None:
+            return _validate_coordinates(
+                _optional_float(match.group(1)),
+                _optional_float(match.group(2)),
+            )
+    return None
+
+
+def _extract_incident_coordinates(
+    raw: dict[str, Any],
+) -> tuple[float | None, float | None]:
+    """Extract (latitude, longitude) from incident address, coordinates, or location."""
+    for candidate in (
+        _extract_coords_from_mapping(raw.get("address")),
+        _extract_coords_from_mapping(raw.get("coordinates")),
+        _extract_coords_from_mapping(raw),
+        _extract_coords_from_location(raw.get("location")),
+    ):
+        if candidate is not None:
+            return candidate
+    return (None, None)
+
+
+def _build_formatted_address(
+    addr: dict[str, Any],
+    raw_location: Any,
+) -> str | None:
+    """Build a human-readable address string from address fields or location."""
+    explicit = _optional_str(addr.get("formatted_address"))
+    if explicit is not None:
+        return explicit
+
+    street = _optional_str(addr.get("street_name"))
+    house_number = _optional_str(addr.get("house_number"))
+    line1 = _optional_str(addr.get("address_line1"))
+    line2 = _optional_str(addr.get("address_line2"))
+    postcode = _optional_str(addr.get("postcode"))
+    city = _optional_str(addr.get("city"))
+
+    parts: list[str] = []
+    if street is not None:
+        parts.append(f"{street} {house_number}" if house_number else street)
+    elif line1 is not None:
+        parts.append(line1)
+    if line2 is not None and line2 not in parts:
+        parts.append(line2)
+
+    city_part = " ".join(part for part in (postcode, city) if part is not None)
+    if city_part:
+        parts.append(city_part)
+
+    if parts:
+        return ", ".join(parts)
+
+    location_str = _optional_str(raw_location)
+    if location_str is not None and _COORDINATES_PAIR_RE.match(location_str) is None:
+        return location_str
+    return None
+
+
+def _build_maps_url(
+    latitude: float | None,
+    longitude: float | None,
+) -> str | None:
+    """Build a Google Maps link for valid GPS coordinates."""
+    if latitude is None or longitude is None:
+        return None
+    return f"https://www.google.com/maps/search/?api=1&query={latitude},{longitude}"
+
+
+def _haversine_km(
+    lat1: float,
+    lon1: float,
+    lat2: float,
+    lon2: float,
+) -> float:
+    """Calculate great-circle distance in kilometers between two WGS84 points."""
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lon2 - lon1)
+    sin_phi = math.sin(d_phi / 2)
+    sin_lambda = math.sin(d_lambda / 2)
+    a = sin_phi * sin_phi + math.cos(phi1) * math.cos(phi2) * sin_lambda * sin_lambda
+    distance = 2 * _EARTH_RADIUS_KM * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return round(distance, 2)
+
+
+def _resolve_station_coordinates(
+    station: dict[str, Any] | None,
+) -> tuple[float, float] | None:
+    """Extract WGS84 coordinates from the configured station group object."""
+    if not isinstance(station, dict):
+        return None
+    return _extract_coords_from_mapping(
+        station.get("coordinates")
+    ) or _extract_coords_from_mapping(station)
+
+
 def parse_incident(
     raw: dict[str, Any],
     *,
     membership_id: int | None = None,
     user_id: int | None = None,
+    station: dict[str, Any] | None = None,
 ) -> BrandweerroosterIncident | None:
     """Parse a raw API/WebSocket incident payload into a normalized dataclass."""
     raw_id = raw.get("id")
@@ -260,7 +412,27 @@ def parse_incident(
 
     address = raw.get("address")
     addr = address if isinstance(address, dict) else {}
+    raw_location = raw.get("location")
     raw_backup = raw.get("backup_alert")
+
+    latitude, longitude = _extract_incident_coordinates(raw)
+    loc_coords = _extract_coords_from_location(raw_location)
+    if isinstance(raw_location, dict | list | tuple) and loc_coords is not None:
+        location_str: str | None = f"{loc_coords[0]}, {loc_coords[1]}"
+    else:
+        location_str = _optional_str(raw_location)
+
+    station_coords = _resolve_station_coordinates(station)
+    distance_km = (
+        _haversine_km(
+            station_coords[0],
+            station_coords[1],
+            latitude,
+            longitude,
+        )
+        if station_coords is not None and latitude is not None and longitude is not None
+        else None
+    )
 
     return BrandweerroosterIncident(
         incident_id=incident_id,
@@ -271,14 +443,20 @@ def parse_incident(
         prio=_optional_str(raw.get("prio")),
         created_at=_optional_str(raw.get("created_at")),
         start_time=_optional_str(raw.get("start_time")),
-        location=_optional_str(raw.get("location")),
-        formatted_address=_optional_str(addr.get("formatted_address")),
+        location=location_str,
+        formatted_address=_build_formatted_address(addr, raw_location),
+        address_line1=_optional_str(addr.get("address_line1")),
+        address_line2=_optional_str(addr.get("address_line2")),
         street_name=_optional_str(addr.get("street_name")),
         house_number=_optional_str(addr.get("house_number")),
         postcode=_optional_str(addr.get("postcode")),
         city=_optional_str(addr.get("city")),
-        latitude=_optional_float(addr.get("latitude")),
-        longitude=_optional_float(addr.get("longitude")),
+        address_state=_optional_str(addr.get("state")),
+        country=_optional_str(addr.get("country")),
+        latitude=latitude,
+        longitude=longitude,
+        maps_url=_build_maps_url(latitude, longitude),
+        distance_from_station_km=distance_km,
         groups=_parse_int_list(raw.get("groups")),
         radio_channels=_parse_str_list(raw.get("radio_channels")),
         message_to_speech_url=_optional_str(raw.get("message_to_speech_url")),
@@ -311,6 +489,7 @@ def resolve_latest_incident(
     *,
     membership_id: int | None = None,
     user_id: int | None = None,
+    station: dict[str, Any] | None = None,
 ) -> BrandweerroosterIncident | None:
     """Resolve the newest incident_alert matching the configured station or crews."""
     alerts: list[BrandweerroosterIncident] = []
@@ -319,6 +498,7 @@ def resolve_latest_incident(
             raw,
             membership_id=membership_id,
             user_id=user_id,
+            station=station,
         )
         if incident is None or incident.incident_type != INCIDENT_TYPE_ALERT:
             continue
@@ -544,16 +724,59 @@ class BrandweerroosterDataUpdateCoordinator(
             **asdict(incident),
         }
 
+    async def _async_enrich_ws_incident(
+        self,
+        raw_incident: dict[str, Any],
+        incident: BrandweerroosterIncident,
+        *,
+        membership_id: int | None,
+        user_id: int | None,
+        station: dict[str, Any] | None,
+    ) -> tuple[dict[str, Any], BrandweerroosterIncident]:
+        """Fetch full incident details via REST when WS lacks location or GPS."""
+        if (
+            incident.latitude is not None
+            and incident.longitude is not None
+            and incident.formatted_address is not None
+        ):
+            return raw_incident, incident
+
+        try:
+            enriched_raw = await self.client.async_get_incident(incident.incident_id)
+        except BrandweerroosterApiClientError as exception:
+            LOGGER.debug(
+                "Could not enrich WebSocket incident %s via REST: %s",
+                incident.incident_id,
+                exception,
+            )
+            return raw_incident, incident
+
+        if not isinstance(enriched_raw, dict):
+            return raw_incident, incident
+
+        merged_raw = {**raw_incident, **enriched_raw}
+        enriched = parse_incident(
+            merged_raw,
+            membership_id=membership_id,
+            user_id=user_id,
+            station=station,
+        )
+        if enriched is None:
+            return raw_incident, incident
+        return merged_raw, enriched
+
     async def async_handle_ws_incident(self, raw_incident: dict[str, Any]) -> bool:
         """Process a real-time incident from WebSocket only on first appearance."""
         membership_id = _parse_optional_int(
             self.config_entry.data.get(CONF_MEMBERSHIP_ID)
         )
         user_id = _parse_optional_int(self.config_entry.data.get(CONF_USER_ID))
+        station = self.data.station if self.data is not None else None
         incident = parse_incident(
             raw_incident,
             membership_id=membership_id,
             user_id=user_id,
+            station=station,
         )
         if incident is None:
             return False
@@ -590,6 +813,14 @@ class BrandweerroosterDataUpdateCoordinator(
                 incident.incident_id,
             )
             return False
+
+        raw_incident, incident = await self._async_enrich_ws_incident(
+            raw_incident,
+            incident,
+            membership_id=membership_id,
+            user_id=user_id,
+            station=station,
+        )
 
         if self.data is not None:
             updated_incidents = [
@@ -774,12 +1005,14 @@ class BrandweerroosterDataUpdateCoordinator(
             if parsed is not None:
                 self._mark_incident_seen(parsed.incident_id)
 
+        station = _find_station(groups, group_id)
         station_group_ids = resolve_station_group_ids(groups, group_id)
         latest_incident = resolve_latest_incident(
             incidents,
             station_group_ids,
             membership_id=membership_id,
             user_id=user_id,
+            station=station,
         )
         existing_latest = self.data.latest_incident if self.data is not None else None
         if existing_latest is not None and (
@@ -802,7 +1035,7 @@ class BrandweerroosterDataUpdateCoordinator(
         return BrandweerroosterCoordinatorData(
             user=user,
             groups=groups,
-            station=_find_station(groups, group_id),
+            station=station,
             schedule=schedule,
             incidents=incidents,
             availability=resolve_availability(schedule, dt_util.utcnow()),

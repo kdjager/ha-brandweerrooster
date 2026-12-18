@@ -48,12 +48,18 @@ class BrandweerroosterIncident:
     start_time: str | None = None
     location: str | None = None
     formatted_address: str | None = None
+    address_line1: str | None = None
+    address_line2: str | None = None
     street_name: str | None = None
     house_number: str | None = None
     postcode: str | None = None
     city: str | None = None
+    address_state: str | None = None
+    country: str | None = None
     latitude: float | None = None
     longitude: float | None = None
+    maps_url: str | None = None
+    distance_from_station_km: float | None = None
     groups: list[int] = field(default_factory=list)
     radio_channels: list[str] = field(default_factory=list)
     message_to_speech_url: str | None = None
