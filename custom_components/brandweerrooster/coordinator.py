@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -19,17 +20,29 @@ from .api import (
     BrandweerroosterApiClientRateLimitError,
 )
 from .const import (
+    ACTIVE_ALERT_FALLBACK_WINDOW,
     AVAILABILITY_AVAILABLE,
     AVAILABILITY_UNAVAILABLE,
     CONF_GROUP_ID,
     CONF_MEMBERSHIP_ID,
+    CONF_STATION_NAME,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    EVENT_INCIDENT,
+    INACTIVE_INCIDENT_STATES,
+    INCIDENT_TYPE_ALERT,
     LOGGER,
+    MAX_SEEN_INCIDENT_IDS,
 )
-from .data import BrandweerroosterAvailability, BrandweerroosterCoordinatorData
+from .data import (
+    BrandweerroosterAvailability,
+    BrandweerroosterCoordinatorData,
+    BrandweerroosterIncident,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from homeassistant.core import HomeAssistant
 
     from .api import BrandweerroosterApiClient
@@ -88,6 +101,51 @@ def _find_station(
     return None
 
 
+def _parse_optional_int(raw: Any) -> int | None:
+    """Parse an optional integer value, rejecting booleans and invalid types."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return int(raw)
+    except TypeError, ValueError:
+        return None
+
+
+def resolve_station_group_ids(
+    groups: list[dict[str, Any]],
+    station_group_id: int,
+) -> frozenset[int]:
+    """Return the station ID plus all descendant/child crew group IDs."""
+    matched: set[int] = {station_group_id}
+    parsed_groups: list[tuple[int, int | None, list[int], list[int]]] = []
+
+    for group in groups:
+        gid = _parse_optional_int(group.get("id"))
+        if gid is None:
+            continue
+        parent_id = _parse_optional_int(group.get("parent_group_id"))
+        descendant_ids = _parse_int_list(group.get("descendant_ids"))
+        ancestor_ids = _parse_int_list(group.get("ancestor_ids"))
+        parsed_groups.append((gid, parent_id, descendant_ids, ancestor_ids))
+
+        if gid == station_group_id or station_group_id in ancestor_ids:
+            matched.add(gid)
+            matched.update(descendant_ids)
+
+    changed = True
+    while changed:
+        changed = False
+        for gid, parent_id, descendant_ids, _ in parsed_groups:
+            if parent_id in matched:
+                before = len(matched)
+                matched.add(gid)
+                matched.update(descendant_ids)
+                if len(matched) > before:
+                    changed = True
+
+    return frozenset(matched)
+
+
 def _parse_assigned_function_ids(raw: Any) -> list[int] | None:
     """Parse assigned_function_ids into a list of integers when present."""
     if not isinstance(raw, list):
@@ -99,6 +157,170 @@ def _parse_assigned_function_ids(raw: Any) -> list[int] | None:
         except TypeError, ValueError:
             continue
     return result
+
+
+def _optional_str(value: Any) -> str | None:
+    """Return a non-empty string representation, or None."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _optional_float(value: Any) -> float | None:
+    """Convert a numeric value to float, or return None."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except TypeError, ValueError:
+        return None
+
+
+def _parse_int_list(raw: Any) -> list[int]:
+    """Safely convert a list of values to integers."""
+    if not isinstance(raw, list):
+        return []
+    result: list[int] = []
+    for item in raw:
+        if isinstance(item, bool):
+            continue
+        try:
+            result.append(int(item))
+        except TypeError, ValueError:
+            continue
+    return result
+
+
+def _parse_str_list(raw: Any) -> list[str]:
+    """Safely convert a list of values to non-empty strings."""
+    if not isinstance(raw, list):
+        return []
+    result: list[str] = []
+    for item in raw:
+        text = _optional_str(item)
+        if text is not None:
+            result.append(text)
+    return result
+
+
+def parse_incident(raw: dict[str, Any]) -> BrandweerroosterIncident | None:
+    """Parse a raw API/WebSocket incident payload into a normalized dataclass."""
+    raw_id = raw.get("id")
+    if raw_id is None or isinstance(raw_id, bool):
+        return None
+    try:
+        incident_id = int(raw_id)
+    except TypeError, ValueError:
+        return None
+
+    raw_type = _optional_str(raw.get("type"))
+    incident_type = raw_type.lower() if raw_type is not None else INCIDENT_TYPE_ALERT
+
+    address = raw.get("address")
+    addr = address if isinstance(address, dict) else {}
+    raw_backup = raw.get("backup_alert")
+
+    return BrandweerroosterIncident(
+        incident_id=incident_id,
+        incident_type=incident_type,
+        body=_optional_str(raw.get("body")),
+        description=_optional_str(raw.get("description")),
+        state=_optional_str(raw.get("state")),
+        prio=_optional_str(raw.get("prio")),
+        created_at=_optional_str(raw.get("created_at")),
+        start_time=_optional_str(raw.get("start_time")),
+        location=_optional_str(raw.get("location")),
+        formatted_address=_optional_str(addr.get("formatted_address")),
+        street_name=_optional_str(addr.get("street_name")),
+        house_number=_optional_str(addr.get("house_number")),
+        postcode=_optional_str(addr.get("postcode")),
+        city=_optional_str(addr.get("city")),
+        latitude=_optional_float(addr.get("latitude")),
+        longitude=_optional_float(addr.get("longitude")),
+        groups=_parse_int_list(raw.get("groups")),
+        radio_channels=_parse_str_list(raw.get("radio_channels")),
+        message_to_speech_url=_optional_str(raw.get("message_to_speech_url")),
+        alert_tone_url=_optional_str(raw.get("alert_tone_url")),
+        can_respond_until=_optional_str(raw.get("can_respond_until")),
+        external_id=_optional_str(raw.get("external_id")),
+        backup_alert=raw_backup if isinstance(raw_backup, bool) else None,
+    )
+
+
+def _incident_sort_key(
+    incident: BrandweerroosterIncident,
+) -> tuple[datetime, int]:
+    """Return a chronological sort key for incident ordering."""
+    created_dt = _parse_iso_datetime(incident.created_at)
+    return (
+        created_dt if created_dt is not None else datetime.min.replace(tzinfo=UTC),
+        incident.incident_id,
+    )
+
+
+def resolve_latest_incident(
+    incidents: list[dict[str, Any]],
+    station_group_ids: Collection[int],
+) -> BrandweerroosterIncident | None:
+    """Resolve the newest incident_alert matching the configured station or crews."""
+    alerts: list[BrandweerroosterIncident] = []
+    for raw in incidents:
+        incident = parse_incident(raw)
+        if incident is None or incident.incident_type != INCIDENT_TYPE_ALERT:
+            continue
+        if incident.groups and not any(
+            gid in station_group_ids for gid in incident.groups
+        ):
+            continue
+        alerts.append(incident)
+
+    if not alerts:
+        return None
+    return max(alerts, key=_incident_sort_key)
+
+
+def get_incident_active_until(incident: BrandweerroosterIncident) -> datetime | None:
+    """Return the UTC timestamp until which an incident alert is considered active."""
+    if (
+        incident.state is not None
+        and incident.state.strip().lower() in INACTIVE_INCIDENT_STATES
+    ):
+        return None
+
+    can_respond_until = _parse_iso_datetime(incident.can_respond_until)
+    if can_respond_until is not None:
+        return can_respond_until
+
+    for fallback_field in (incident.created_at, incident.start_time):
+        fallback_dt = _parse_iso_datetime(fallback_field)
+        if fallback_dt is not None:
+            return fallback_dt + ACTIVE_ALERT_FALLBACK_WINDOW
+
+    return None
+
+
+def is_incident_active(
+    incident: BrandweerroosterIncident | None,
+    now: datetime,
+) -> bool:
+    """Return True if the incident is currently within its active alert window."""
+    if incident is None:
+        return False
+    active_until = get_incident_active_until(incident)
+    if active_until is None:
+        return False
+    now_utc = now.astimezone(UTC) if now.tzinfo else now.replace(tzinfo=UTC)
+    return now_utc < active_until
+
+
+def incident_state_attributes(
+    incident: BrandweerroosterIncident,
+) -> dict[str, Any]:
+    """Build Home Assistant entity state attributes for an incident."""
+    payload = asdict(incident)
+    payload["type"] = payload.pop("incident_type")
+    return payload
 
 
 def _classify_interval_state(interval: dict[str, Any]) -> str | None:
@@ -187,6 +409,94 @@ class BrandweerroosterDataUpdateCoordinator(
             config_entry=config_entry,
         )
         self.client = client
+        self._seen_incident_ids: dict[int, None] = {}
+
+    def _mark_incident_seen(self, incident_id: int) -> bool:
+        """Record an incident ID if unseen; return False when already seen."""
+        if incident_id in self._seen_incident_ids:
+            return False
+        self._seen_incident_ids[incident_id] = None
+        while len(self._seen_incident_ids) > MAX_SEEN_INCIDENT_IDS:
+            oldest_id = next(iter(self._seen_incident_ids))
+            del self._seen_incident_ids[oldest_id]
+        return True
+
+    def _build_incident_event_data(
+        self,
+        incident: BrandweerroosterIncident,
+    ) -> dict[str, Any]:
+        """Build the Home Assistant bus event payload for a new incident."""
+        station_name = str(
+            self.config_entry.data.get(CONF_STATION_NAME, self.config_entry.title)
+        )
+        return {
+            "entry_id": self.config_entry.entry_id,
+            "group_id": int(self.config_entry.data[CONF_GROUP_ID]),
+            "station_name": station_name,
+            **asdict(incident),
+        }
+
+    async def async_handle_ws_incident(self, raw_incident: dict[str, Any]) -> bool:
+        """Process a real-time incident from WebSocket only on first appearance."""
+        incident = parse_incident(raw_incident)
+        if incident is None:
+            return False
+
+        if incident.incident_type != INCIDENT_TYPE_ALERT:
+            LOGGER.debug(
+                "Ignoring non-alert WebSocket incident %s (type=%s)",
+                incident.incident_id,
+                incident.incident_type,
+            )
+            return False
+
+        group_id = int(self.config_entry.data[CONF_GROUP_ID])
+        station_group_ids = (
+            self.data.station_group_ids
+            if (self.data is not None and self.data.station_group_ids)
+            else frozenset({group_id})
+        )
+        if incident.groups and not any(
+            gid in station_group_ids for gid in incident.groups
+        ):
+            LOGGER.debug(
+                "Ignoring WebSocket incident %s for non-matching groups %s "
+                "(station groups: %s)",
+                incident.incident_id,
+                incident.groups,
+                sorted(station_group_ids),
+            )
+            return False
+
+        if not self._mark_incident_seen(incident.incident_id):
+            LOGGER.debug(
+                "Ignoring duplicate update for already-seen incident %s",
+                incident.incident_id,
+            )
+            return False
+
+        if self.data is not None:
+            updated_incidents = [
+                raw_incident,
+                *[
+                    item
+                    for item in self.data.incidents
+                    if item.get("id") != incident.incident_id
+                ],
+            ]
+            self.async_set_updated_data(
+                replace(
+                    self.data,
+                    incidents=updated_incidents,
+                    latest_incident=incident,
+                )
+            )
+
+        self.hass.bus.async_fire(
+            EVENT_INCIDENT,
+            self._build_incident_event_data(incident),
+        )
+        return True
 
     async def _async_update_data(self) -> BrandweerroosterCoordinatorData:
         """Update data via the Brandweerrooster API client."""
@@ -220,6 +530,20 @@ class BrandweerroosterDataUpdateCoordinator(
         )
         incidents = _extract_list(incidents_raw, "incidents")
 
+        for raw_incident in incidents:
+            parsed = parse_incident(raw_incident)
+            if parsed is not None:
+                self._mark_incident_seen(parsed.incident_id)
+
+        station_group_ids = resolve_station_group_ids(groups, group_id)
+        latest_incident = resolve_latest_incident(incidents, station_group_ids)
+        existing_latest = self.data.latest_incident if self.data is not None else None
+        if existing_latest is not None and (
+            latest_incident is None
+            or _incident_sort_key(existing_latest) > _incident_sort_key(latest_incident)
+        ):
+            latest_incident = existing_latest
+
         return BrandweerroosterCoordinatorData(
             user=user,
             groups=groups,
@@ -227,4 +551,6 @@ class BrandweerroosterDataUpdateCoordinator(
             schedule=schedule,
             incidents=incidents,
             availability=resolve_availability(schedule, dt_util.utcnow()),
+            latest_incident=latest_incident,
+            station_group_ids=station_group_ids,
         )

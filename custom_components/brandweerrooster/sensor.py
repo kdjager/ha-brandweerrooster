@@ -15,6 +15,7 @@ from homeassistant.components.sensor import (
 )
 
 from .const import AVAILABILITY_AVAILABLE, AVAILABILITY_UNAVAILABLE
+from .coordinator import incident_state_attributes
 from .entity import BrandweerroosterEntity
 
 if TYPE_CHECKING:
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
 
     from .coordinator import BrandweerroosterDataUpdateCoordinator
     from .data import BrandweerroosterConfigEntry, BrandweerroosterCoordinatorData
+
+MAX_STATE_LENGTH = 255
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -57,6 +60,30 @@ def _availability_attributes(
     return attributes
 
 
+def _latest_incident_value(
+    data: BrandweerroosterCoordinatorData,
+) -> str | None:
+    """Return the truncated state value for the latest incident sensor."""
+    incident = data.latest_incident
+    if incident is None:
+        return None
+    text = (
+        incident.body or incident.description or f"Incident {incident.incident_id}"
+    ).strip()
+    if len(text) > MAX_STATE_LENGTH:
+        return f"{text[: MAX_STATE_LENGTH - 3]}..."
+    return text
+
+
+def _latest_incident_attributes(
+    data: BrandweerroosterCoordinatorData,
+) -> dict[str, Any]:
+    """Build extra state attributes for the latest incident sensor."""
+    if data.latest_incident is None:
+        return {}
+    return incident_state_attributes(data.latest_incident)
+
+
 SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
     BrandweerroosterSensorEntityDescription(
         key="availability",
@@ -66,6 +93,13 @@ SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
         icon="mdi:account-clock",
         value_fn=lambda data: data.availability.state,
         attributes_fn=_availability_attributes,
+    ),
+    BrandweerroosterSensorEntityDescription(
+        key="latest_incident",
+        translation_key="latest_incident",
+        icon="mdi:fire-truck",
+        value_fn=_latest_incident_value,
+        attributes_fn=_latest_incident_attributes,
     ),
 )
 

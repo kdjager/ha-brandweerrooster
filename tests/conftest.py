@@ -95,10 +95,62 @@ SAMPLE_SCHEDULE: list[dict[str, Any]] = [
 SAMPLE_INCIDENTS: list[dict[str, Any]] = [
     {
         "id": 9001,
-        "title": "PRIO 1 Brand gebouw",
+        "type": "incident_alert",
+        "body": "P 1 BMD-01 Brand bijgebouw Kerkstraat 12 Weesp",
+        "description": "Brand bijgebouw",
+        "state": "alerted",
+        "prio": "prio1",
         "created_at": "2026-06-15T10:15:00+02:00",
+        "start_time": "2026-06-15T10:15:00+02:00",
+        "location": "52.3075, 5.0412",
+        "groups": [10],
+        "radio_channels": ["1201"],
+        "message_to_speech_url": "https://www.brandweerrooster.nl/tts/9001.mp3",
+        "alert_tone_url": "https://www.brandweerrooster.nl/tones/prio1.mp3",
+        "can_respond_until": "2026-06-15T10:25:00+02:00",
+        "external_id": "EXT-9001",
+        "backup_alert": False,
+        "address": {
+            "formatted_address": "Kerkstraat 12, 1381 AB Weesp",
+            "street_name": "Kerkstraat",
+            "house_number": "12",
+            "postcode": "1381 AB",
+            "city": "Weesp",
+            "latitude": 52.3075,
+            "longitude": 5.0412,
+        },
+        "incident_responses": [],
     },
 ]
+
+SAMPLE_NEW_WS_INCIDENT: dict[str, Any] = {
+    "id": 9002,
+    "type": "incident_alert",
+    "body": "P 1 BMD-02 OMS brandmelding Dorpsstraat 5 Weesp",
+    "description": "OMS brandmelding",
+    "state": "alerting",
+    "prio": "prio1",
+    "created_at": "2026-06-15T12:05:00+02:00",
+    "start_time": "2026-06-15T12:05:00+02:00",
+    "location": "52.3081, 5.0444",
+    "groups": [10],
+    "radio_channels": ["1202"],
+    "message_to_speech_url": "https://www.brandweerrooster.nl/tts/9002.mp3",
+    "alert_tone_url": "https://www.brandweerrooster.nl/tones/prio1.mp3",
+    "can_respond_until": "2026-06-15T12:15:00+02:00",
+    "external_id": "EXT-9002",
+    "backup_alert": True,
+    "address": {
+        "formatted_address": "Dorpsstraat 5, 1381 AC Weesp",
+        "street_name": "Dorpsstraat",
+        "house_number": "5",
+        "postcode": "1381 AC",
+        "city": "Weesp",
+        "latitude": 52.3081,
+        "longitude": 5.0444,
+    },
+    "incident_responses": [],
+}
 
 
 @pytest.fixture(autouse=True)

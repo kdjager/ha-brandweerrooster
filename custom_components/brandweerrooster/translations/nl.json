@@ -54,6 +54,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "active_alert": {
+        "name": "Actieve melding"
+      }
+    },
     "sensor": {
       "availability": {
         "name": "Beschikbaarheid",
@@ -61,6 +66,9 @@
           "available": "Beschikbaar",
           "unavailable": "Niet beschikbaar"
         }
+      },
+      "latest_incident": {
+        "name": "Laatste melding"
       }
     }
   }

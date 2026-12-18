@@ -168,6 +168,19 @@ class BrandweerroosterApiClient:
         if self._tokens.expires_at and datetime.now(UTC) >= self._tokens.expires_at:
             await self.async_refresh_token()
 
+    async def async_get_access_token(self, *, force_refresh: bool = False) -> str:
+        """Return a valid OAuth2 access token, refreshing if requested."""
+        if force_refresh:
+            await self.async_refresh_token()
+        else:
+            await self._ensure_valid_token()
+
+        if not self._tokens.access_token:
+            msg = "No access token available after authentication"
+            raise BrandweerroosterApiClientAuthenticationError(msg)
+
+        return self._tokens.access_token
+
     async def async_get_current_user(self) -> dict[str, Any]:
         """Get the currently authenticated user profile and memberships."""
         return await self._api_wrapper(

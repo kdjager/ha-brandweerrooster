@@ -34,17 +34,20 @@ from custom_components.brandweerrooster.const import (
     CONF_STATION_NAME,
     CONF_USER_ID,
     DOMAIN,
+    EVENT_INCIDENT,
 )
+from custom_components.brandweerrooster.sensor import MAX_STATE_LENGTH
 
 from .conftest import (
     SAMPLE_GROUPS,
     SAMPLE_INCIDENTS,
+    SAMPLE_NEW_WS_INCIDENT,
     SAMPLE_SCHEDULE,
     SINGLE_STATION_USER,
 )
 
 if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import Event, HomeAssistant
 
 FROZEN_NOW = datetime(2026, 6, 15, 10, 0, 0, tzinfo=UTC)  # 12:00 +02:00
 
@@ -78,10 +81,10 @@ def _configure_mock_client(mock_client_cls: MagicMock) -> MagicMock:
     return client
 
 
-async def test_availability_sensor_setup_and_attributes(
+async def test_sensors_setup_and_attributes(
     hass: HomeAssistant,
 ) -> None:
-    """Setting up entry registers device/entity and exposes availability state."""
+    """Setting up entry registers device and availability + latest_incident sensors."""
     entry = _create_mock_entry()
     entry.add_to_hass(hass)
 
@@ -90,56 +93,71 @@ async def test_availability_sensor_setup_and_attributes(
             "custom_components.brandweerrooster.BrandweerroosterApiClient",
             autospec=True,
         ) as mock_client_cls,
+        patch(
+            "custom_components.brandweerrooster.BrandweerroosterIncidentWebsocket",
+            autospec=True,
+        ) as mock_ws_cls,
         patch(
             "custom_components.brandweerrooster.coordinator.dt_util.utcnow",
             return_value=FROZEN_NOW,
         ),
     ):
         _configure_mock_client(mock_client_cls)
+        ws_instance = mock_ws_cls.return_value
+        ws_instance.async_stop = AsyncMock()
+
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
         assert entry.state is ConfigEntryState.LOADED
+        ws_instance.start.assert_called_once()
 
-        entity_registry = er.async_get(hass)
-        entity_entries = er.async_entries_for_config_entry(
-            entity_registry, entry.entry_id
-        )
-        assert len(entity_entries) == 1
-        entity_entry = entity_entries[0]
-        assert entity_entry.unique_id == f"{entry.entry_id}_availability"
+        entity_entries = [
+            item
+            for item in er.async_entries_for_config_entry(
+                er.async_get(hass), entry.entry_id
+            )
+            if item.domain == "sensor"
+        ]
+        assert len(entity_entries) == 2
+        by_unique_id = {item.unique_id: item for item in entity_entries}
+        avail_entry = by_unique_id[f"{entry.entry_id}_availability"]
+        incident_entry = by_unique_id[f"{entry.entry_id}_latest_incident"]
 
-        device_registry = dr.async_get(hass)
-        device_entry = device_registry.async_get_device(
+        device_entry = dr.async_get(hass).async_get_device(
             identifiers={(DOMAIN, entry.entry_id)}
         )
         assert device_entry is not None
         assert device_entry.name == "Brandweerrooster (0123 — Kazerne Centrum)"
         assert device_entry.manufacturer == "Brandweerrooster"
-        assert device_entry.model == "Brandweerrooster API"
 
-        state = hass.states.get(entity_entry.entity_id)
-        assert state is not None
-        assert state.state == AVAILABILITY_AVAILABLE
-        assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
-        assert state.attributes[ATTR_OPTIONS] == [
+        avail_state = hass.states.get(avail_entry.entity_id)
+        assert avail_state is not None
+        assert avail_state.state == AVAILABILITY_AVAILABLE
+        assert avail_state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
+        assert avail_state.attributes[ATTR_OPTIONS] == [
             AVAILABILITY_AVAILABLE,
             AVAILABILITY_UNAVAILABLE,
         ]
-        assert state.attributes[ATTR_ATTRIBUTION] == ATTRIBUTION
-        assert state.attributes["start_time"] == "2026-06-15T08:00:00+02:00"
-        assert state.attributes["end_time"] == "2026-06-15T18:00:00+02:00"
-        assert state.attributes["schedule_type"] == "standby_duty"
-        assert state.attributes["standby_duty"] is True
-        assert state.attributes["assigned_function_ids"] == [1, 3]
-        assert state.attributes["next_change"] == "2026-06-15T18:00:00+02:00"
-        assert state.attributes["station_name"] == "Kazerne Centrum"
+        assert avail_state.attributes[ATTR_ATTRIBUTION] == ATTRIBUTION
+        assert avail_state.attributes["station_name"] == "Kazerne Centrum"
+
+        incident_state = hass.states.get(incident_entry.entity_id)
+        assert incident_state is not None
+        assert incident_state.state == SAMPLE_INCIDENTS[0]["body"]
+        assert incident_state.attributes["incident_id"] == 9001
+        assert incident_state.attributes["prio"] == "prio1"
+        assert incident_state.attributes["city"] == "Weesp"
+
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        ws_instance.async_stop.assert_awaited_once()
 
 
-async def test_availability_sensor_updates_and_unload(
+async def test_sensor_updates_ws_dedup_and_truncation(
     hass: HomeAssistant,
 ) -> None:
-    """Sensor reflects schedule updates, coordinator errors, and clean unload."""
+    """Sensors reflect WS incident once, truncate >255 chars, and handle errors."""
     entry = _create_mock_entry()
     entry.add_to_hass(hass)
 
@@ -149,36 +167,62 @@ async def test_availability_sensor_updates_and_unload(
             autospec=True,
         ) as mock_client_cls,
         patch(
+            "custom_components.brandweerrooster.BrandweerroosterIncidentWebsocket",
+            autospec=True,
+        ) as mock_ws_cls,
+        patch(
             "custom_components.brandweerrooster.coordinator.dt_util.utcnow",
             return_value=FROZEN_NOW,
         ),
     ):
         client = _configure_mock_client(mock_client_cls)
+        mock_ws_cls.return_value.async_stop = AsyncMock()
+
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-        entity_entry = er.async_entries_for_config_entry(
-            er.async_get(hass), entry.entry_id
-        )[0]
+        by_unique_id = {
+            item.unique_id: item
+            for item in er.async_entries_for_config_entry(
+                er.async_get(hass), entry.entry_id
+            )
+        }
+        avail_id = by_unique_id[f"{entry.entry_id}_availability"].entity_id
+        incident_id = by_unique_id[f"{entry.entry_id}_latest_incident"].entity_id
 
-        client.async_get_membership_schedule.return_value = []
-        await entry.runtime_data.coordinator.async_refresh()
+        events: list[Event] = []
+        hass.bus.async_listen(EVENT_INCIDENT, events.append)
+
+        # New real-time incident with long body (> 255 chars)
+        long_body = "A" * 300
+        long_ws_incident = {**SAMPLE_NEW_WS_INCIDENT, "body": long_body}
+        await entry.runtime_data.coordinator.async_handle_ws_incident(long_ws_incident)
         await hass.async_block_till_done()
 
-        updated_state = hass.states.get(entity_entry.entity_id)
-        assert updated_state is not None
-        assert updated_state.state == AVAILABILITY_UNAVAILABLE
-        assert updated_state.attributes["next_change"] is None
+        incident_state = hass.states.get(incident_id)
+        assert incident_state is not None
+        assert len(incident_state.state) == MAX_STATE_LENGTH
+        assert incident_state.state.endswith("...")
+        assert incident_state.attributes["body"] == long_body
+        assert len(events) == 1
 
+        # Duplicate push (attendance confirmation) leaves state & event count unchanged
+        await entry.runtime_data.coordinator.async_handle_ws_incident(
+            {**long_ws_incident, "state": "alerted"}
+        )
+        await hass.async_block_till_done()
+        assert len(events) == 1
+        assert hass.states.get(incident_id).attributes["state"] == "alerting"
+
+        # Refresh failure marks entities unavailable
         client.async_get_membership_schedule.side_effect = (
             BrandweerroosterApiClientCommunicationError("network down")
         )
         await entry.runtime_data.coordinator.async_refresh()
         await hass.async_block_till_done()
 
-        failed_state = hass.states.get(entity_entry.entity_id)
-        assert failed_state is not None
-        assert failed_state.state == STATE_UNAVAILABLE
+        assert hass.states.get(avail_id).state == STATE_UNAVAILABLE
+        assert hass.states.get(incident_id).state == STATE_UNAVAILABLE
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

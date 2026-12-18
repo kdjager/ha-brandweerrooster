@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
     from .api import BrandweerroosterApiClient
     from .coordinator import BrandweerroosterDataUpdateCoordinator
+    from .websocket import BrandweerroosterIncidentWebsocket
 
 
 type BrandweerroosterConfigEntry = ConfigEntry[BrandweerroosterData]
@@ -34,6 +35,35 @@ class BrandweerroosterAvailability:
 
 
 @dataclass(frozen=True, slots=True)
+class BrandweerroosterIncident:
+    """Normalized Brandweerrooster incident alert payload."""
+
+    incident_id: int
+    incident_type: str
+    body: str | None = None
+    description: str | None = None
+    state: str | None = None
+    prio: str | None = None
+    created_at: str | None = None
+    start_time: str | None = None
+    location: str | None = None
+    formatted_address: str | None = None
+    street_name: str | None = None
+    house_number: str | None = None
+    postcode: str | None = None
+    city: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    groups: list[int] = field(default_factory=list)
+    radio_channels: list[str] = field(default_factory=list)
+    message_to_speech_url: str | None = None
+    alert_tone_url: str | None = None
+    can_respond_until: str | None = None
+    external_id: str | None = None
+    backup_alert: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class BrandweerroosterCoordinatorData:
     """Typed data snapshot managed by BrandweerroosterDataUpdateCoordinator."""
 
@@ -43,6 +73,8 @@ class BrandweerroosterCoordinatorData:
     schedule: list[dict[str, Any]]
     incidents: list[dict[str, Any]]
     availability: BrandweerroosterAvailability
+    latest_incident: BrandweerroosterIncident | None = None
+    station_group_ids: frozenset[int] = field(default_factory=frozenset)
 
 
 @dataclass
@@ -52,3 +84,4 @@ class BrandweerroosterData:
     client: BrandweerroosterApiClient
     coordinator: BrandweerroosterDataUpdateCoordinator
     integration: Integration
+    websocket: BrandweerroosterIncidentWebsocket | None = None

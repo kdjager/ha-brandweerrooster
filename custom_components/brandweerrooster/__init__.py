@@ -12,20 +12,27 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
+from homeassistant.const import (
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    EVENT_HOMEASSISTANT_STOP,
+    Platform,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.loader import async_get_loaded_integration
 
 from .api import BrandweerroosterApiClient
+from .const import CONF_GROUP_ID
 from .coordinator import BrandweerroosterDataUpdateCoordinator
 from .data import BrandweerroosterData
+from .websocket import BrandweerroosterIncidentWebsocket
 
 if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import Event, HomeAssistant
 
     from .data import BrandweerroosterConfigEntry
 
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
 
 async def async_setup_entry(
@@ -33,10 +40,11 @@ async def async_setup_entry(
     entry: BrandweerroosterConfigEntry,
 ) -> bool:
     """Set up this integration using UI."""
+    session = async_get_clientsession(hass)
     client = BrandweerroosterApiClient(
         username=entry.data[CONF_USERNAME],
         password=entry.data[CONF_PASSWORD],
-        session=async_get_clientsession(hass),
+        session=session,
     )
     coordinator = BrandweerroosterDataUpdateCoordinator(
         hass=hass,
@@ -51,6 +59,23 @@ async def async_setup_entry(
 
     await coordinator.async_config_entry_first_refresh()
 
+    websocket = BrandweerroosterIncidentWebsocket(
+        session=session,
+        client=client,
+        group_id=int(entry.data[CONF_GROUP_ID]),
+        on_incident=coordinator.async_handle_ws_incident,
+        on_auth_error=lambda: entry.async_start_reauth(hass),
+    )
+    entry.runtime_data.websocket = websocket
+    websocket.start(hass, entry)
+
+    async def _async_stop_websocket(_event: Event) -> None:
+        await websocket.async_stop()
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop_websocket)
+    )
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     return True
@@ -61,4 +86,6 @@ async def async_unload_entry(
     entry: BrandweerroosterConfigEntry,
 ) -> bool:
     """Handle removal of an entry."""
+    if entry.runtime_data.websocket is not None:
+        await entry.runtime_data.websocket.async_stop()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

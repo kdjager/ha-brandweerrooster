@@ -29,23 +29,29 @@ from custom_components.brandweerrooster.const import (
     CONF_STATION_NAME,
     CONF_USER_ID,
     DOMAIN,
+    EVENT_INCIDENT,
+    MAX_SEEN_INCIDENT_IDS,
 )
 from custom_components.brandweerrooster.coordinator import (
     BrandweerroosterDataUpdateCoordinator,
     _extract_list,
+    parse_incident,
     resolve_availability,
+    resolve_latest_incident,
+    resolve_station_group_ids,
 )
 from custom_components.brandweerrooster.data import BrandweerroosterCoordinatorData
 
 from .conftest import (
     SAMPLE_GROUPS,
     SAMPLE_INCIDENTS,
+    SAMPLE_NEW_WS_INCIDENT,
     SAMPLE_SCHEDULE,
     SINGLE_STATION_USER,
 )
 
 if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import Event, HomeAssistant
 
 
 def _create_mock_entry() -> MockConfigEntry:
@@ -196,8 +202,81 @@ def test_resolve_availability_skips_malformed_intervals() -> None:
     assert availability.next_change == "2026-06-15T11:00:00+00:00"
 
 
+def test_parse_incident_and_resolve_latest_incident() -> None:
+    """Incident parsing and latest alert filtering handle types and groups."""
+    assert parse_incident({"body": "missing id"}) is None
+    assert parse_incident({"id": True}) is None
+
+    parsed = parse_incident(SAMPLE_INCIDENTS[0])
+    assert parsed is not None
+    assert parsed.incident_id == 9001
+    assert parsed.incident_type == "incident_alert"
+    assert parsed.city == "Weesp"
+    assert parsed.latitude == 52.3075
+
+    incidents = [
+        {
+            "id": 9003,
+            "type": "incident_report",
+            "created_at": "2026-06-15T13:00:00+02:00",
+            "groups": [10],
+        },
+        {
+            "id": 9004,
+            "type": "incident_alert",
+            "created_at": "2026-06-15T14:00:00+02:00",
+            "groups": [20],
+        },
+        *SAMPLE_INCIDENTS,
+        SAMPLE_NEW_WS_INCIDENT,
+    ]
+    latest = resolve_latest_incident(incidents, station_group_ids={10})
+    assert latest is not None
+    assert latest.incident_id == 9002
+
+    crew_latest = resolve_latest_incident(incidents, station_group_ids={5586, 7460})
+    assert crew_latest is None
+
+    crew_incident = {**SAMPLE_NEW_WS_INCIDENT, "id": 9005, "groups": [7460]}
+    matched_crew = resolve_latest_incident(
+        [crew_incident], station_group_ids={5586, 7460}
+    )
+    assert matched_crew is not None
+    assert matched_crew.incident_id == 9005
+
+
+def test_resolve_station_group_ids_includes_crews_and_descendants() -> None:
+    """Station group IDs include descendant_ids, ancestor_ids, and parent links."""
+    groups = [
+        {"id": 5586, "name": "Demo Kimi", "type": "station", "descendant_ids": [7460]},
+        {
+            "id": 7460,
+            "name": "Ploeg 1",
+            "type": "team",
+            "parent_group_id": 5586,
+            "ancestor_ids": [5586],
+        },
+        {
+            "id": 7461,
+            "name": "Subteam",
+            "type": "team",
+            "parent_group_id": 7460,
+        },
+        {
+            "id": 9999,
+            "name": "Other Station",
+            "type": "station",
+            "descendant_ids": [8888],
+        },
+    ]
+
+    assert resolve_station_group_ids(groups, 5586) == frozenset({5586, 7460, 7461})
+    assert resolve_station_group_ids(SAMPLE_GROUPS, 20) == frozenset({20, 21})
+    assert resolve_station_group_ids(SAMPLE_GROUPS, 10) == frozenset({10})
+
+
 # ---------------------------------------------------------------------------
-# Coordinator refresh tests
+# Coordinator refresh & WebSocket deduplication tests
 # ---------------------------------------------------------------------------
 
 
@@ -230,6 +309,8 @@ async def test_coordinator_refresh_fetches_all_endpoints(
     assert data.schedule == SAMPLE_SCHEDULE
     assert data.incidents == SAMPLE_INCIDENTS
     assert data.availability.state == AVAILABILITY_AVAILABLE
+    assert data.latest_incident is not None
+    assert data.latest_incident.incident_id == 9001
 
     client.async_get_current_user.assert_awaited_once_with()
     client.async_get_groups.assert_awaited_once_with()
@@ -307,3 +388,191 @@ async def test_coordinator_api_errors_raise_update_failed(
 
     with pytest.raises(UpdateFailed):
         await coordinator._async_update_data()
+
+
+async def test_coordinator_ws_incident_processes_once_and_ignores_updates(
+    hass: HomeAssistant,
+) -> None:
+    """New WS incident fires one event and ignores subsequent updates for same ID."""
+    entry = _create_mock_entry()
+    entry.add_to_hass(hass)
+    client = _create_mock_client()
+
+    coordinator = BrandweerroosterDataUpdateCoordinator(
+        hass=hass,
+        config_entry=entry,
+        client=client,
+    )
+    await coordinator.async_refresh()
+
+    events: list[Event] = []
+    hass.bus.async_listen(EVENT_INCIDENT, events.append)
+
+    # First arrival of incident 9002 -> processed
+    handled_first = await coordinator.async_handle_ws_incident(SAMPLE_NEW_WS_INCIDENT)
+    await hass.async_block_till_done()
+
+    assert handled_first is True
+    assert len(events) == 1
+    assert events[0].data["incident_id"] == 9002
+    assert events[0].data["entry_id"] == entry.entry_id
+    assert events[0].data["group_id"] == 10
+    assert events[0].data["body"] == SAMPLE_NEW_WS_INCIDENT["body"]
+    assert coordinator.data.latest_incident is not None
+    assert coordinator.data.latest_incident.incident_id == 9002
+    assert coordinator.data.incidents[0]["id"] == 9002
+
+    # Second arrival for same incident (e.g. attendance confirmation) -> ignored
+    attendance_update = {
+        **SAMPLE_NEW_WS_INCIDENT,
+        "state": "alerted",
+        "incident_responses": [{"id": 1, "status": "acknowledged"}],
+    }
+    handled_second = await coordinator.async_handle_ws_incident(attendance_update)
+    await hass.async_block_till_done()
+
+    assert handled_second is False
+    assert len(events) == 1
+    assert coordinator.data.latest_incident.state == "alerting"
+
+
+async def test_coordinator_ws_incident_filters_preseeded_non_alerts_and_groups(
+    hass: HomeAssistant,
+) -> None:
+    """Pre-seeded IDs, non-alert types, and other stations' alerts are ignored."""
+    entry = _create_mock_entry()
+    entry.add_to_hass(hass)
+    client = _create_mock_client()
+
+    coordinator = BrandweerroosterDataUpdateCoordinator(
+        hass=hass,
+        config_entry=entry,
+        client=client,
+    )
+    await coordinator.async_refresh()
+
+    events: list[Event] = []
+    hass.bus.async_listen(EVENT_INCIDENT, events.append)
+
+    # Pre-seeded from initial REST poll
+    assert await coordinator.async_handle_ws_incident(SAMPLE_INCIDENTS[0]) is False
+
+    # Non-alert types
+    assert (
+        await coordinator.async_handle_ws_incident(
+            {**SAMPLE_NEW_WS_INCIDENT, "id": 9010, "type": "incident_report"}
+        )
+        is False
+    )
+    assert (
+        await coordinator.async_handle_ws_incident(
+            {**SAMPLE_NEW_WS_INCIDENT, "id": 9011, "type": "activity_report"}
+        )
+        is False
+    )
+
+    # Different station group_id
+    assert (
+        await coordinator.async_handle_ws_incident(
+            {**SAMPLE_NEW_WS_INCIDENT, "id": 9012, "groups": [99]}
+        )
+        is False
+    )
+
+    await hass.async_block_till_done()
+    assert events == []
+
+
+def test_coordinator_seen_incident_cache_evicts_oldest(
+    hass: HomeAssistant,
+) -> None:
+    """Seen incident ID cache stays bounded at MAX_SEEN_INCIDENT_IDS."""
+    entry = _create_mock_entry()
+    entry.add_to_hass(hass)
+    coordinator = BrandweerroosterDataUpdateCoordinator(
+        hass=hass,
+        config_entry=entry,
+        client=_create_mock_client(),
+    )
+
+    for idx in range(MAX_SEEN_INCIDENT_IDS + 5):
+        assert coordinator._mark_incident_seen(idx) is True
+
+    assert len(coordinator._seen_incident_ids) == MAX_SEEN_INCIDENT_IDS
+    assert 0 not in coordinator._seen_incident_ids
+    assert 4 not in coordinator._seen_incident_ids
+    assert 5 in coordinator._seen_incident_ids
+
+
+async def test_coordinator_ws_incident_matches_responding_crew_group(
+    hass: HomeAssistant,
+) -> None:
+    """WS incident carrying child crew group ID (7460) matches station 5586."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="DEMO-KIMI — Demo Kimi",
+        unique_id="42_5586",
+        data={
+            CONF_USERNAME: "firefighter@brandweer.nl",
+            CONF_PASSWORD: "secret",
+            CONF_USER_ID: 42,
+            CONF_MEMBERSHIP_ID: 1001,
+            CONF_GROUP_ID: 5586,
+            CONF_STATION_NAME: "DEMO-KIMI — Demo Kimi",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    client = _create_mock_client()
+    client.async_get_groups.return_value = [
+        {
+            "id": 5586,
+            "name": "Demo Kimi",
+            "type": "station",
+            "parent_group_id": None,
+            "descendant_ids": [7460],
+            "ancestor_ids": [],
+        },
+        {
+            "id": 7460,
+            "name": "Ploeg A",
+            "type": "team",
+            "parent_group_id": 5586,
+            "descendant_ids": [],
+            "ancestor_ids": [5586],
+        },
+    ]
+    client.async_get_incidents.return_value = []
+
+    coordinator = BrandweerroosterDataUpdateCoordinator(
+        hass=hass,
+        config_entry=entry,
+        client=client,
+    )
+    await coordinator.async_refresh()
+
+    assert coordinator.data.station_group_ids == frozenset({5586, 7460})
+
+    events: list[Event] = []
+    hass.bus.async_listen(EVENT_INCIDENT, events.append)
+
+    crew_incident = {**SAMPLE_NEW_WS_INCIDENT, "id": 3207557, "groups": [7460]}
+    assert await coordinator.async_handle_ws_incident(crew_incident) is True
+    await hass.async_block_till_done()
+
+    assert len(events) == 1
+    assert events[0].data["incident_id"] == 3207557
+    assert events[0].data["group_id"] == 5586
+    assert events[0].data["groups"] == [7460]
+    assert coordinator.data.latest_incident is not None
+    assert coordinator.data.latest_incident.incident_id == 3207557
+
+    # Subsequent update for same incident ID is ignored
+    assert (
+        await coordinator.async_handle_ws_incident(
+            {**crew_incident, "state": "alerted"}
+        )
+        is False
+    )
+    await hass.async_block_till_done()
+    assert len(events) == 1
