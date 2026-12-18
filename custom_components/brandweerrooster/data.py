@@ -21,6 +21,17 @@ type BrandweerroosterConfigEntry = ConfigEntry[BrandweerroosterData]
 
 
 @dataclass(frozen=True, slots=True)
+class BrandweerroosterTask:
+    """Normalized Brandweerrooster task (vehicle/callout role)."""
+
+    task_id: int
+    name: str
+    description: str | None = None
+    alertable: bool | None = None
+    order: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class BrandweerroosterAvailability:
     """Normalized current availability snapshot derived from combined_schedule."""
 
@@ -61,6 +72,8 @@ class BrandweerroosterIncident:
     maps_url: str | None = None
     distance_from_station_km: float | None = None
     groups: list[int] = field(default_factory=list)
+    task_ids: list[int] = field(default_factory=list)
+    task_names: list[str] = field(default_factory=list)
     radio_channels: list[str] = field(default_factory=list)
     message_to_speech_url: str | None = None
     alert_tone_url: str | None = None
@@ -84,6 +97,7 @@ class BrandweerroosterCoordinatorData:
     availability: BrandweerroosterAvailability
     latest_incident: BrandweerroosterIncident | None = None
     station_group_ids: frozenset[int] = field(default_factory=frozenset)
+    tasks: dict[int, BrandweerroosterTask] = field(default_factory=dict)
 
 
 @dataclass

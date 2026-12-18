@@ -86,3 +86,6 @@ ALERT_FILTER_OPTIONS = (
 ALERTED_RESPONSE_STATUSES = frozenset(
     {"pending", "acknowledged", "rejected", "expired"}
 )
+
+CONF_TASK_IDS = "task_ids"
+TRIGGER_TYPE_INCIDENT_ALERT = "incident_alert"

@@ -80,6 +80,7 @@ def _create_mock_client() -> MagicMock:
         return_value={"intervals": SAMPLE_SCHEDULE}
     )
     client.async_get_incidents = AsyncMock(return_value=SAMPLE_INCIDENTS)
+    client.async_get_tasks = AsyncMock(return_value=[])
     return client
 
 
@@ -316,6 +317,7 @@ async def test_coordinator_refresh_fetches_all_endpoints(
     client.async_get_groups.assert_awaited_once_with()
     client.async_get_membership_schedule.assert_awaited_once_with(1001)
     client.async_get_incidents.assert_awaited_once_with()
+    client.async_get_tasks.assert_awaited_once_with(group_id=10)
 
 
 async def test_coordinator_auth_error_raises_config_entry_auth_failed(

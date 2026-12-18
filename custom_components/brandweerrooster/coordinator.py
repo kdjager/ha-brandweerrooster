@@ -53,10 +53,11 @@ from .data import (
     BrandweerroosterAvailability,
     BrandweerroosterCoordinatorData,
     BrandweerroosterIncident,
+    BrandweerroosterTask,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Mapping
 
     from homeassistant.core import HomeAssistant
 
@@ -432,12 +433,86 @@ def _resolve_station_coordinates(
     ) or _extract_coords_from_mapping(station)
 
 
+def _extract_group_tasks(
+    groups: list[dict[str, Any]] | None,
+    station_group_ids: Collection[int] | None,
+) -> list[dict[str, Any]]:
+    """Collect embedded tasks from station/crew group dicts."""
+    if not groups:
+        return []
+    result: list[dict[str, Any]] = []
+    for group in groups:
+        gid = _parse_optional_int(group.get("id"))
+        if (
+            station_group_ids is not None
+            and gid is not None
+            and gid not in station_group_ids
+        ):
+            continue
+        raw_embedded = group.get("tasks")
+        if isinstance(raw_embedded, list):
+            result.extend(item for item in raw_embedded if isinstance(item, dict))
+    return result
+
+
+def parse_tasks(
+    raw_tasks: list[dict[str, Any]],
+    *,
+    groups: list[dict[str, Any]] | None = None,
+    station_group_ids: Collection[int] | None = None,
+) -> dict[int, BrandweerroosterTask]:
+    """Parse and sort tasks (vehicles/roles) from /tasks and embedded groups."""
+    parsed_by_id: dict[int, BrandweerroosterTask] = {}
+    candidates = [
+        *raw_tasks,
+        *_extract_group_tasks(groups, station_group_ids),
+    ]
+    for item in candidates:
+        if not isinstance(item, dict):
+            continue
+        task_id = _parse_optional_int(item.get("id"))
+        if task_id is None or task_id in parsed_by_id:
+            continue
+
+        task_groups = {
+            *_parse_int_list(item.get("station_ids")),
+            *_parse_int_list(item.get("group_ids")),
+        }
+        if (
+            station_group_ids is not None
+            and task_groups
+            and not (task_groups & set(station_group_ids))
+        ):
+            continue
+
+        raw_alertable = item.get("alertable")
+        parsed_by_id[task_id] = BrandweerroosterTask(
+            task_id=task_id,
+            name=_optional_str(item.get("name")) or f"Task {task_id}",
+            description=_optional_str(item.get("description")),
+            alertable=raw_alertable if isinstance(raw_alertable, bool) else None,
+            order=_parse_optional_int(item.get("order")),
+        )
+
+    sorted_tasks = sorted(
+        parsed_by_id.values(),
+        key=lambda task: (
+            task.order is None,
+            task.order or 0,
+            task.name.lower(),
+            task.task_id,
+        ),
+    )
+    return {task.task_id: task for task in sorted_tasks}
+
+
 def parse_incident(
     raw: dict[str, Any],
     *,
     membership_id: int | None = None,
     user_id: int | None = None,
     station: dict[str, Any] | None = None,
+    tasks: Mapping[int, BrandweerroosterTask] | None = None,
 ) -> BrandweerroosterIncident | None:
     """Parse a raw API/WebSocket incident payload into a normalized dataclass."""
     raw_id = raw.get("id")
@@ -469,6 +544,10 @@ def parse_incident(
         membership_id=membership_id,
         user_id=user_id,
     )
+    task_ids = _parse_int_list(raw.get("task_ids"))
+    task_names = [
+        tasks[tid].name for tid in task_ids if tasks is not None and tid in tasks
+    ]
     distance_km = (
         _haversine_km(
             station_coords[0],
@@ -504,6 +583,8 @@ def parse_incident(
         maps_url=_build_maps_url(latitude, longitude),
         distance_from_station_km=distance_km,
         groups=_parse_int_list(raw.get("groups")),
+        task_ids=task_ids,
+        task_names=task_names,
         radio_channels=_parse_str_list(raw.get("radio_channels")),
         message_to_speech_url=_optional_str(raw.get("message_to_speech_url")),
         alert_tone_url=_optional_str(raw.get("alert_tone_url")),
@@ -534,6 +615,7 @@ def resolve_latest_incident(  # noqa: PLR0913
     membership_id: int | None = None,
     user_id: int | None = None,
     station: dict[str, Any] | None = None,
+    tasks: Mapping[int, BrandweerroosterTask] | None = None,
     alert_filter: str = DEFAULT_ALERT_FILTER,
 ) -> BrandweerroosterIncident | None:
     """Resolve the newest incident_alert matching station, crews, and filter."""
@@ -544,6 +626,7 @@ def resolve_latest_incident(  # noqa: PLR0913
             membership_id=membership_id,
             user_id=user_id,
             station=station,
+            tasks=tasks,
         )
         if incident is None or incident.incident_type != INCIDENT_TYPE_ALERT:
             continue
@@ -779,14 +862,26 @@ class BrandweerroosterDataUpdateCoordinator(
             **asdict(incident),
         }
 
-    async def _async_enrich_ws_incident(  # noqa: PLR0913
+    def _parse_incident_for_entry(
+        self,
+        raw_incident: dict[str, Any],
+    ) -> BrandweerroosterIncident | None:
+        """Parse an incident payload using this coordinator's configured context."""
+        return parse_incident(
+            raw_incident,
+            membership_id=_parse_optional_int(
+                self.config_entry.data.get(CONF_MEMBERSHIP_ID)
+            ),
+            user_id=_parse_optional_int(self.config_entry.data.get(CONF_USER_ID)),
+            station=self.data.station if self.data is not None else None,
+            tasks=self.data.tasks if self.data is not None else None,
+        )
+
+    async def _async_enrich_ws_incident(
         self,
         raw_incident: dict[str, Any],
         incident: BrandweerroosterIncident,
         *,
-        membership_id: int | None,
-        user_id: int | None,
-        station: dict[str, Any] | None,
         require_responses: bool = False,
     ) -> tuple[dict[str, Any], BrandweerroosterIncident, bool]:
         """Fetch full incident details via REST when WS lacks location or responses."""
@@ -815,29 +910,14 @@ class BrandweerroosterDataUpdateCoordinator(
             return raw_incident, incident, True
 
         merged_raw = {**raw_incident, **enriched_raw}
-        enriched = parse_incident(
-            merged_raw,
-            membership_id=membership_id,
-            user_id=user_id,
-            station=station,
-        )
+        enriched = self._parse_incident_for_entry(merged_raw)
         if enriched is None:
             return raw_incident, incident, True
         return merged_raw, enriched, True
 
     async def async_handle_ws_incident(self, raw_incident: dict[str, Any]) -> bool:
         """Process a real-time incident from WebSocket only on first appearance."""
-        membership_id = _parse_optional_int(
-            self.config_entry.data.get(CONF_MEMBERSHIP_ID)
-        )
-        user_id = _parse_optional_int(self.config_entry.data.get(CONF_USER_ID))
-        station = self.data.station if self.data is not None else None
-        incident = parse_incident(
-            raw_incident,
-            membership_id=membership_id,
-            user_id=user_id,
-            station=station,
-        )
+        incident = self._parse_incident_for_entry(raw_incident)
         if incident is None:
             return False
 
@@ -887,9 +967,6 @@ class BrandweerroosterDataUpdateCoordinator(
                 ) = await self._async_enrich_ws_incident(
                     raw_incident,
                     incident,
-                    membership_id=membership_id,
-                    user_id=user_id,
-                    station=station,
                     require_responses=True,
                 )
             if not _should_include_incident(incident, alert_filter):
@@ -905,9 +982,6 @@ class BrandweerroosterDataUpdateCoordinator(
             raw_incident, incident, _ = await self._async_enrich_ws_incident(
                 raw_incident,
                 incident,
-                membership_id=membership_id,
-                user_id=user_id,
-                station=station,
             )
 
         if self.data is not None:
@@ -1055,6 +1129,19 @@ class BrandweerroosterDataUpdateCoordinator(
 
         return result
 
+    async def _async_fetch_tasks(self, group_id: int) -> list[dict[str, Any]]:
+        """Fetch tasks (vehicles) for the station, failing softly if unavailable."""
+        try:
+            tasks_raw = await self.client.async_get_tasks(group_id=group_id)
+        except BrandweerroosterApiClientError as exception:
+            LOGGER.debug(
+                "Could not fetch tasks for station %s: %s",
+                group_id,
+                exception,
+            )
+            return []
+        return _extract_list(tasks_raw, "tasks")
+
     async def _async_update_data(self) -> BrandweerroosterCoordinatorData:
         """Update data via the Brandweerrooster API client."""
         membership_id = int(self.config_entry.data[CONF_MEMBERSHIP_ID])
@@ -1065,10 +1152,11 @@ class BrandweerroosterDataUpdateCoordinator(
             # Fetch current user first so OAuth2 token acquisition/refresh happens once
             # before concurrent endpoint requests run.
             user = await self.client.async_get_current_user()
-            groups_raw, schedule_raw, incidents_raw = await asyncio.gather(
+            groups_raw, schedule_raw, incidents_raw, raw_tasks = await asyncio.gather(
                 self.client.async_get_groups(),
                 self.client.async_get_membership_schedule(membership_id),
                 self.client.async_get_incidents(),
+                self._async_fetch_tasks(group_id),
             )
         except BrandweerroosterApiClientAuthenticationError as exception:
             raise ConfigEntryAuthFailed(exception) from exception
@@ -1091,6 +1179,11 @@ class BrandweerroosterDataUpdateCoordinator(
         alert_filter = self.alert_filter
         station = _find_station(groups, group_id)
         station_group_ids = resolve_station_group_ids(groups, group_id)
+        tasks = parse_tasks(
+            raw_tasks,
+            groups=groups,
+            station_group_ids=station_group_ids,
+        )
 
         for raw_incident in incidents:
             parsed = parse_incident(
@@ -1098,6 +1191,7 @@ class BrandweerroosterDataUpdateCoordinator(
                 membership_id=membership_id,
                 user_id=user_id,
                 station=station,
+                tasks=tasks,
             )
             if parsed is not None and (
                 alert_filter != ALERT_FILTER_ALERTED_ONLY
@@ -1112,6 +1206,7 @@ class BrandweerroosterDataUpdateCoordinator(
             membership_id=membership_id,
             user_id=user_id,
             station=station,
+            tasks=tasks,
             alert_filter=alert_filter,
         )
         existing_latest = self.data.latest_incident if self.data is not None else None
@@ -1146,4 +1241,5 @@ class BrandweerroosterDataUpdateCoordinator(
             availability=resolve_availability(schedule, now),
             latest_incident=latest_incident,
             station_group_ids=station_group_ids,
+            tasks=tasks,
         )

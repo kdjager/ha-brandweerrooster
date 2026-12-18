@@ -226,6 +226,28 @@ class BrandweerroosterApiClient:
             endpoint="/groups",
         )
 
+    async def async_get_tasks(
+        self,
+        group_id: int | None = None,
+        *,
+        in_hierarchy: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Get accessible tasks (vehicles/roles), optionally scoped to a station."""
+        if group_id is not None:
+            params = urlencode(
+                {
+                    "group_ids": str(group_id),
+                    "in_hierarchy": "true" if in_hierarchy else "false",
+                }
+            )
+            endpoint = f"/tasks?{params}"
+        else:
+            endpoint = "/tasks"
+        return await self._api_wrapper(
+            method="GET",
+            endpoint=endpoint,
+        )
+
     async def async_get_incident(self, incident_id: int) -> dict[str, Any]:
         """Get full details (including address and coordinates) for one incident."""
         result: dict[str, Any] = await self._api_wrapper(

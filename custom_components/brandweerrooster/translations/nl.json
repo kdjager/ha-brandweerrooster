@@ -194,5 +194,16 @@
         }
       }
     }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "incident_alert": "Melding ontvangen"
+    },
+    "extra_fields": {
+      "task_ids": "Voertuigen / Taken"
+    },
+    "extra_fields_descriptions": {
+      "task_ids": "Alleen triggeren wanneer de melding betrekking heeft op een of meer van de geselecteerde voertuigen/taken. Laat leeg om voor alle meldingen te triggeren."
+    }
   }
 }
