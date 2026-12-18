@@ -26,6 +26,7 @@ from .api import BrandweerroosterApiClient
 from .const import CONF_GROUP_ID, DOMAIN
 from .coordinator import BrandweerroosterDataUpdateCoordinator
 from .data import BrandweerroosterData
+from .frontend import async_register_frontend
 from .services import async_setup_services
 from .websocket import BrandweerroosterIncidentWebsocket
 
@@ -50,6 +51,7 @@ async def async_setup(
 ) -> bool:
     """Set up the Brandweerrooster integration."""
     await async_setup_services(hass)
+    await async_register_frontend(hass)
     return True
 
 

@@ -1,0 +1,184 @@
+# Copyright (c) 2026 Brandweerrooster
+# SPDX-License-Identifier: MIT
+
+"""Unit tests for the Brandweerrooster custom Lovelace card registration."""
+
+from __future__ import annotations
+
+import json
+import struct
+from pathlib import Path
+from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
+from homeassistant.components.http import StaticPathConfig
+
+from custom_components.brandweerrooster.const import DOMAIN
+from custom_components.brandweerrooster.frontend import (
+    CARD_FILE_PATH,
+    CARD_URL_PATH,
+    async_register_frontend,
+)
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+INTEGRATION_DIR = (
+    Path(__file__).resolve().parent.parent / "custom_components" / "brandweerrooster"
+)
+
+
+def _strip_js_comments_and_strings(source: str) -> str:
+    """Strip JS comments and string/template literals for basic brace balance check."""
+    out: list[str] = []
+    i = 0
+    n = len(source)
+    quote: str | None = None
+    in_line_comment = False
+    in_block_comment = False
+
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if quote is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+        elif ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+        elif ch in ('"', "'", "`"):
+            quote = ch
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+
+    return "".join(out)
+
+
+def test_card_asset_exists_and_contains_expected_definitions() -> None:
+    """The bundled ES module card exists and defines card, editor, and actions."""
+    assert CARD_FILE_PATH.is_file()
+    content = CARD_FILE_PATH.read_text(encoding="utf-8")
+    assert len(content) > 1000
+
+    for token in (
+        "brandweerrooster-card",
+        "brandweerrooster-card-editor",
+        "window.customCards",
+        "set_availability",
+        "respond_to_incident",
+        "getConfigElement",
+        "getStubConfig",
+    ):
+        assert token in content
+
+    stripped = _strip_js_comments_and_strings(content)
+    assert stripped.count("{") == stripped.count("}")
+    assert stripped.count("(") == stripped.count(")")
+
+
+def test_alert_card_definitions_present_in_bundle() -> None:
+    """The bundled ES module also defines the active-only attendance response card."""
+    content = CARD_FILE_PATH.read_text(encoding="utf-8")
+    for token in (
+        "brandweerrooster-alert-card",
+        "brandweerrooster-alert-card-editor",
+        "Brandweerrooster Alert Response",
+        "card-visibility-changed",
+        "hide_when_inactive",
+        "set preview(",
+        "set editMode(",
+    ):
+        assert token in content
+
+
+async def test_register_frontend_skips_when_http_or_frontend_missing(
+    hass: HomeAssistant,
+) -> None:
+    """Frontend registration no-ops cleanly in headless test environments."""
+    hass.http = None  # type: ignore[assignment]
+    await async_register_frontend(hass)
+    assert hass.data[DOMAIN].get("frontend_registered") is not True
+
+
+async def test_register_frontend_registers_static_path_and_module_once(
+    hass: HomeAssistant,
+) -> None:
+    """Frontend registration serves JS asset and adds cache-busted module URL."""
+    mock_http = MagicMock()
+    mock_http.async_register_static_paths = AsyncMock()
+    hass.http = mock_http
+    hass.data[DATA_EXTRA_MODULE_URL] = set()
+
+    mock_integration = MagicMock()
+    mock_integration.version = "0.1.0"
+
+    with patch(
+        "custom_components.brandweerrooster.frontend.async_get_loaded_integration",
+        return_value=mock_integration,
+    ):
+        await async_register_frontend(hass)
+        await async_register_frontend(hass)
+
+    mock_http.async_register_static_paths.assert_awaited_once_with(
+        [
+            StaticPathConfig(
+                CARD_URL_PATH,
+                str(CARD_FILE_PATH),
+                cache_headers=False,
+            )
+        ]
+    )
+    assert hass.data[DATA_EXTRA_MODULE_URL] == {f"{CARD_URL_PATH}?v=0.1.0"}
+    assert hass.data[DOMAIN]["frontend_registered"] is True
+
+
+def test_manifest_declares_frontend_after_dependencies() -> None:
+    """manifest.json loads Brandweerrooster after frontend and http."""
+    manifest = json.loads((INTEGRATION_DIR / "manifest.json").read_text("utf-8"))
+    assert manifest["after_dependencies"] == ["frontend", "http"]
+
+
+def test_brand_icons_exist_with_expected_dimensions() -> None:
+    """Local light and dark brand icons exist as valid RGBA PNGs."""
+    brand_dir = INTEGRATION_DIR / "brand"
+    expected_sizes = {
+        "icon.png": (256, 256),
+        "icon@2x.png": (512, 512),
+        "dark_icon.png": (256, 256),
+        "dark_icon@2x.png": (512, 512),
+    }
+    png_signature = b"\x89PNG\r\n\x1a\n"
+    rgba_color_type = 6
+
+    for filename, expected_dims in expected_sizes.items():
+        raw = (brand_dir / filename).read_bytes()
+        assert raw.startswith(png_signature), filename
+        assert raw[12:16] == b"IHDR", filename
+        width, height, _bit_depth, color_type = struct.unpack(">IIBB", raw[16:26])
+        assert (width, height) == expected_dims, filename
+        assert color_type == rgba_color_type, filename

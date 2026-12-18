@@ -1,6 +1,10 @@
 {
   "domain": "brandweerrooster",
   "name": "Brandweerrooster",
+  "after_dependencies": [
+    "frontend",
+    "http"
+  ],
   "codeowners": [
     "@kdjager"
   ],

@@ -124,8 +124,9 @@ async def test_sensors_setup_and_attributes(
         avail_entry = by_unique_id[f"{entry.entry_id}_availability"]
         incident_entry = by_unique_id[f"{entry.entry_id}_latest_incident"]
 
-        device_entry = dr.async_get(hass).async_get_device(
-            identifiers={(DOMAIN, entry.entry_id)}
+        device_entry = dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, entry.entry_id),
+            entry.entry_id,
         )
         assert device_entry is not None
         assert device_entry.name == "Brandweerrooster (0123 — Kazerne Centrum)"
