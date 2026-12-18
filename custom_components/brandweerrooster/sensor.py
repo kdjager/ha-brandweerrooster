@@ -15,7 +15,7 @@ from homeassistant.components.sensor import (
 )
 
 from .const import AVAILABILITY_AVAILABLE, AVAILABILITY_UNAVAILABLE
-from .coordinator import incident_state_attributes
+from .coordinator import availability_state_attributes, incident_state_attributes
 from .entity import BrandweerroosterEntity
 
 if TYPE_CHECKING:
@@ -39,25 +39,6 @@ class BrandweerroosterSensorEntityDescription(SensorEntityDescription):
     attributes_fn: (
         Callable[[BrandweerroosterCoordinatorData], dict[str, Any]] | None
     ) = None
-
-
-def _availability_attributes(
-    data: BrandweerroosterCoordinatorData,
-) -> dict[str, Any]:
-    """Build extra state attributes for the availability sensor."""
-    availability = data.availability
-    attributes: dict[str, Any] = {
-        "start_time": availability.start_time,
-        "end_time": availability.end_time,
-        "schedule_type": availability.schedule_type,
-        "standby_duty": availability.standby_duty,
-        "next_change": availability.next_change,
-    }
-    if availability.assigned_function_ids is not None:
-        attributes["assigned_function_ids"] = availability.assigned_function_ids
-    if data.station is not None and data.station.get("name") is not None:
-        attributes["station_name"] = data.station["name"]
-    return attributes
 
 
 def _latest_incident_value(
@@ -92,7 +73,7 @@ SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
         options=[AVAILABILITY_AVAILABLE, AVAILABILITY_UNAVAILABLE],
         icon="mdi:account-clock",
         value_fn=lambda data: data.availability.state,
-        attributes_fn=_availability_attributes,
+        attributes_fn=availability_state_attributes,
     ),
     BrandweerroosterSensorEntityDescription(
         key="latest_incident",

@@ -18,21 +18,39 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.loader import async_get_loaded_integration
 
 from .api import BrandweerroosterApiClient
-from .const import CONF_GROUP_ID
+from .const import CONF_GROUP_ID, DOMAIN
 from .coordinator import BrandweerroosterDataUpdateCoordinator
 from .data import BrandweerroosterData
+from .services import async_setup_services
 from .websocket import BrandweerroosterIncidentWebsocket
 
 if TYPE_CHECKING:
     from homeassistant.core import Event, HomeAssistant
+    from homeassistant.helpers.typing import ConfigType
 
     from .data import BrandweerroosterConfigEntry
 
-PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+PLATFORMS: list[Platform] = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.DATETIME,
+    Platform.SENSOR,
+]
+
+
+async def async_setup(
+    hass: HomeAssistant,
+    config: ConfigType,  # noqa: ARG001
+) -> bool:
+    """Set up the Brandweerrooster integration."""
+    await async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(

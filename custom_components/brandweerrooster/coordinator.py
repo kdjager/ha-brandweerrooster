@@ -7,10 +7,14 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -18,6 +22,7 @@ from .api import (
     BrandweerroosterApiClientAuthenticationError,
     BrandweerroosterApiClientError,
     BrandweerroosterApiClientRateLimitError,
+    BrandweerroosterApiClientValidationError,
 )
 from .const import (
     ACTIVE_ALERT_FALLBACK_WINDOW,
@@ -27,6 +32,7 @@ from .const import (
     CONF_MEMBERSHIP_ID,
     CONF_STATION_NAME,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_SCHEDULE_CHANNEL,
     DOMAIN,
     EVENT_INCIDENT,
     INACTIVE_INCIDENT_STATES,
@@ -323,6 +329,51 @@ def incident_state_attributes(
     return payload
 
 
+def availability_state_attributes(
+    data: BrandweerroosterCoordinatorData,
+) -> dict[str, Any]:
+    """Build Home Assistant entity state attributes for current availability."""
+    availability = data.availability
+    attributes: dict[str, Any] = {
+        "start_time": availability.start_time,
+        "end_time": availability.end_time,
+        "schedule_type": availability.schedule_type,
+        "standby_duty": availability.standby_duty,
+        "next_change": availability.next_change,
+    }
+    if availability.assigned_function_ids is not None:
+        attributes["assigned_function_ids"] = availability.assigned_function_ids
+    if data.station is not None and data.station.get("name") is not None:
+        attributes["station_name"] = data.station["name"]
+    return attributes
+
+
+def ensure_local_datetime(value: datetime) -> datetime:
+    """Attach HA local timezone if naive, otherwise convert to HA local timezone."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=dt_util.get_default_time_zone())
+    return dt_util.as_local(value)
+
+
+def resolve_default_availability_end_time(
+    availability: BrandweerroosterAvailability | None,
+    now: datetime,
+) -> datetime:
+    """Return next scheduled change if in the future, else end of current local day."""
+    now_local = ensure_local_datetime(now)
+    now_utc = dt_util.as_utc(now_local)
+    if availability is not None and availability.next_change is not None:
+        parsed_next = _parse_iso_datetime(availability.next_change)
+        if parsed_next is not None and parsed_next > now_utc:
+            return dt_util.as_local(parsed_next)
+    return (now_local + timedelta(days=1)).replace(
+        hour=0,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+
+
 def _classify_interval_state(interval: dict[str, Any]) -> str | None:
     """Determine normalized availability state from a schedule interval."""
     available = interval.get("available")
@@ -410,6 +461,16 @@ class BrandweerroosterDataUpdateCoordinator(
         )
         self.client = client
         self._seen_incident_ids: dict[int, None] = {}
+        self.availability_from: datetime | None = None
+        self.availability_to: datetime | None = None
+
+    def set_availability_from(self, value: datetime) -> None:
+        """Store the selected start date/time for availability updates."""
+        self.availability_from = ensure_local_datetime(value)
+
+    def set_availability_to(self, value: datetime) -> None:
+        """Store the selected end date/time for availability updates."""
+        self.availability_to = ensure_local_datetime(value)
 
     def _mark_incident_seen(self, incident_id: int) -> bool:
         """Record an incident ID if unseen; return False when already seen."""
@@ -497,6 +558,72 @@ class BrandweerroosterDataUpdateCoordinator(
             self._build_incident_event_data(incident),
         )
         return True
+
+    async def async_set_availability(  # noqa: PLR0913
+        self,
+        *,
+        available: bool | None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        duration: timedelta | None = None,
+        comments: str | None = None,
+        availability_code_id: int | None = None,
+        ignore_schedule_warnings: bool = True,
+        channel: str = DEFAULT_SCHEDULE_CHANNEL,
+    ) -> dict[str, Any]:
+        """Update membership availability in Brandweerrooster and refresh data."""
+        if end_time is not None and duration is not None:
+            msg = "Specify either end_time or duration, not both"
+            raise ServiceValidationError(msg)
+
+        resolved_start = (
+            ensure_local_datetime(start_time)
+            if start_time is not None
+            else dt_util.now().replace(microsecond=0)
+        )
+        if end_time is not None:
+            resolved_end = ensure_local_datetime(end_time)
+        elif duration is not None:
+            resolved_end = resolved_start + duration
+        else:
+            current_availability = (
+                self.data.availability if self.data is not None else None
+            )
+            resolved_end = resolve_default_availability_end_time(
+                current_availability,
+                resolved_start,
+            )
+
+        if resolved_end <= resolved_start:
+            msg = "End time must be after start time"
+            raise ServiceValidationError(msg)
+
+        membership_id = int(self.config_entry.data[CONF_MEMBERSHIP_ID])
+        try:
+            result = await self.client.async_create_schedule_exception(
+                membership_id=membership_id,
+                start_time=resolved_start,
+                end_time=resolved_end,
+                available=available,
+                comments=comments,
+                availability_code_id=availability_code_id,
+                ignore_schedule_warnings=ignore_schedule_warnings,
+                channel=channel,
+            )
+        except BrandweerroosterApiClientAuthenticationError as exception:
+            self.config_entry.async_start_reauth(self.hass)
+            msg = f"Authentication failed while updating availability: {exception}"
+            raise HomeAssistantError(msg) from exception
+        except BrandweerroosterApiClientValidationError as exception:
+            details = exception.schedule_warnings or exception.validation_errors
+            msg = f"{exception} ({details})" if details is not None else str(exception)
+            raise HomeAssistantError(msg) from exception
+        except BrandweerroosterApiClientError as exception:
+            msg = f"Failed to update Brandweerrooster availability: {exception}"
+            raise HomeAssistantError(msg) from exception
+
+        await self.async_request_refresh()
+        return result
 
     async def _async_update_data(self) -> BrandweerroosterCoordinatorData:
         """Update data via the Brandweerrooster API client."""

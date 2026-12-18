@@ -1,0 +1,61 @@
+set_availability:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: brandweerrooster
+    available:
+      required: true
+      example: "unavailable"
+      selector:
+        select:
+          options:
+            - "available"
+            - "unavailable"
+            - "clear"
+          translation_key: available
+    start_time:
+      required: false
+      selector:
+        datetime:
+    end_time:
+      required: false
+      selector:
+        datetime:
+    duration:
+      required: false
+      example:
+        hours: 2
+        minutes: 0
+      selector:
+        duration:
+    comments:
+      required: false
+      example: "Out of coverage"
+      selector:
+        text:
+    availability_code_id:
+      required: false
+      selector:
+        number:
+          min: 1
+          mode: box
+    ignore_schedule_warnings:
+      required: false
+      default: true
+      selector:
+        boolean:
+    channel:
+      required: false
+      default: "app"
+      selector:
+        select:
+          options:
+            - "app"
+            - "desktop"
+            - "geofencing"
+            - "heartbeat"
+            - "pager"
+            - "phone"
+            - "sms"

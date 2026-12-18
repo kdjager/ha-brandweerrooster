@@ -33,3 +33,25 @@ CONF_USER_ID = "user_id"
 CONF_MEMBERSHIP_ID = "membership_id"
 CONF_GROUP_ID = "group_id"
 CONF_STATION_NAME = "station_name"
+
+SERVICE_SET_AVAILABILITY = "set_availability"
+ATTR_AVAILABLE = "available"
+ATTR_START_TIME = "start_time"
+ATTR_END_TIME = "end_time"
+ATTR_DURATION = "duration"
+ATTR_COMMENTS = "comments"
+ATTR_AVAILABILITY_CODE_ID = "availability_code_id"
+ATTR_IGNORE_SCHEDULE_WARNINGS = "ignore_schedule_warnings"
+ATTR_CHANNEL = "channel"
+ATTR_CONFIG_ENTRY_ID = "config_entry_id"
+
+SCHEDULE_CHANNELS = (
+    "desktop",
+    "app",
+    "phone",
+    "sms",
+    "pager",
+    "geofencing",
+    "heartbeat",
+)
+DEFAULT_SCHEDULE_CHANNEL = "app"

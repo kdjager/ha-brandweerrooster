@@ -59,6 +59,25 @@
         "name": "Active alert"
       }
     },
+    "button": {
+      "mark_available": {
+        "name": "Mark available"
+      },
+      "mark_unavailable": {
+        "name": "Mark unavailable"
+      },
+      "clear_availability_exception": {
+        "name": "Clear availability exception"
+      }
+    },
+    "datetime": {
+      "availability_from": {
+        "name": "Availability from"
+      },
+      "availability_to": {
+        "name": "Availability to"
+      }
+    },
     "sensor": {
       "availability": {
         "name": "Availability",
@@ -69,6 +88,59 @@
       },
       "latest_incident": {
         "name": "Latest incident"
+      }
+    }
+  },
+  "selector": {
+    "available": {
+      "options": {
+        "available": "Available",
+        "unavailable": "Unavailable",
+        "clear": "Clear exception"
+      }
+    }
+  },
+  "services": {
+    "set_availability": {
+      "name": "Set availability",
+      "description": "Update your Brandweerrooster availability by creating a schedule exception.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Station",
+          "description": "Brandweerrooster station entry to update (required only when multiple stations are configured)."
+        },
+        "available": {
+          "name": "Availability",
+          "description": "Target availability status (available, unavailable, or clear)."
+        },
+        "start_time": {
+          "name": "Start time",
+          "description": "Start of the availability exception (defaults to now)."
+        },
+        "end_time": {
+          "name": "End time",
+          "description": "End of the availability exception (defaults to next scheduled change or end of day)."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Duration from start time (cannot be combined with end time)."
+        },
+        "comments": {
+          "name": "Comments",
+          "description": "Optional note attached to the schedule exception."
+        },
+        "availability_code_id": {
+          "name": "Availability code ID",
+          "description": "Optional Brandweerrooster availability code ID."
+        },
+        "ignore_schedule_warnings": {
+          "name": "Ignore schedule warnings",
+          "description": "Save the update even if it triggers station staffing warnings."
+        },
+        "channel": {
+          "name": "Channel",
+          "description": "Origin channel recorded for the schedule change."
+        }
       }
     }
   }

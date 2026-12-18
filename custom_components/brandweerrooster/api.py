@@ -48,6 +48,22 @@ class BrandweerroosterApiClientRateLimitError(
         self.retry_after = retry_after
 
 
+class BrandweerroosterApiClientValidationError(BrandweerroosterApiClientError):
+    """Exception to indicate a validation or schedule-warning error (HTTP 422)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        schedule_warnings: dict[str, Any] | None = None,
+        validation_errors: dict[str, Any] | None = None,
+    ) -> None:
+        """Store optional API validation and schedule-warning details."""
+        super().__init__(message)
+        self.schedule_warnings = schedule_warnings
+        self.validation_errors = validation_errors
+
+
 def _parse_retry_after(response: aiohttp.ClientResponse) -> int:
     """Return the backoff period (whole seconds) from the Retry-After header."""
     value: float | None = None
@@ -72,6 +88,21 @@ def _verify_response_or_raise(response: aiohttp.ClientResponse) -> None:
             retry_after=_parse_retry_after(response),
         )
     response.raise_for_status()
+
+
+async def _raise_validation_error(response: aiohttp.ClientResponse) -> None:
+    """Parse an HTTP 422 response and raise a validation error."""
+    error_data: dict[str, Any] = {}
+    with suppress(ValueError, aiohttp.ContentTypeError):
+        parsed_error = await response.json()
+        if isinstance(parsed_error, dict):
+            error_data = parsed_error
+    msg = str(error_data.get("message") or "Validation failed")
+    raise BrandweerroosterApiClientValidationError(
+        msg,
+        schedule_warnings=error_data.get("schedule_warnings"),
+        validation_errors=error_data.get("validation_errors"),
+    )
 
 
 @dataclass
@@ -239,6 +270,38 @@ class BrandweerroosterApiClient:
             endpoint=f"/memberships/{membership_id}/combined_schedule?{params}",
         )
 
+    async def async_create_schedule_exception(  # noqa: PLR0913
+        self,
+        membership_id: int,
+        start_time: datetime,
+        end_time: datetime,
+        *,
+        available: bool | None,
+        comments: str | None = None,
+        availability_code_id: int | None = None,
+        ignore_schedule_warnings: bool = True,
+        channel: str = "app",
+    ) -> dict[str, Any]:
+        """Create a schedule exception (availability update) for a membership."""
+        payload: dict[str, Any] = {
+            "start_time": start_time.isoformat(),
+            "end_time": end_time.isoformat(),
+            "available": available,
+            "ignore_schedule_warnings": ignore_schedule_warnings,
+            "channel": channel,
+        }
+        if comments is not None:
+            payload["comments"] = comments
+        if availability_code_id is not None:
+            payload["availability_code_id"] = availability_code_id
+
+        result: dict[str, Any] = await self._api_wrapper(
+            method="POST",
+            endpoint=f"/memberships/{membership_id}/schedule_exceptions",
+            data=payload,
+        )
+        return result
+
     async def _api_wrapper(
         self,
         method: str,
@@ -273,7 +336,12 @@ class BrandweerroosterApiClient:
                         retry_on_auth_error=False,
                     )
 
+                if response.status == HTTPStatus.UNPROCESSABLE_ENTITY:
+                    await _raise_validation_error(response)
+
                 _verify_response_or_raise(response)
+                if response.status == HTTPStatus.NO_CONTENT:
+                    return None
                 return await response.json()
 
         except TimeoutError as exception:

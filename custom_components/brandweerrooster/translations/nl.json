@@ -59,6 +59,25 @@
         "name": "Actieve melding"
       }
     },
+    "button": {
+      "mark_available": {
+        "name": "Beschikbaar melden"
+      },
+      "mark_unavailable": {
+        "name": "Niet beschikbaar melden"
+      },
+      "clear_availability_exception": {
+        "name": "Uitzondering wissen"
+      }
+    },
+    "datetime": {
+      "availability_from": {
+        "name": "Beschikbaarheid vanaf"
+      },
+      "availability_to": {
+        "name": "Beschikbaarheid tot"
+      }
+    },
     "sensor": {
       "availability": {
         "name": "Beschikbaarheid",
@@ -69,6 +88,59 @@
       },
       "latest_incident": {
         "name": "Laatste melding"
+      }
+    }
+  },
+  "selector": {
+    "available": {
+      "options": {
+        "available": "Beschikbaar",
+        "unavailable": "Niet beschikbaar",
+        "clear": "Uitzondering wissen"
+      }
+    }
+  },
+  "services": {
+    "set_availability": {
+      "name": "Beschikbaarheid instellen",
+      "description": "Werk je Brandweerrooster-beschikbaarheid bij door een roosteruitzondering aan te maken.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Kazerne",
+          "description": "De Brandweerrooster-kazerne om bij te werken (alleen vereist bij meerdere kazernes)."
+        },
+        "available": {
+          "name": "Beschikbaarheid",
+          "description": "Gewenste beschikbaarheidsstatus (beschikbaar, niet beschikbaar of wissen)."
+        },
+        "start_time": {
+          "name": "Begintijd",
+          "description": "Begintijd van de beschikbaarheidsuitzondering (standaard nu)."
+        },
+        "end_time": {
+          "name": "Eindtijd",
+          "description": "Eindtijd van de beschikbaarheidsuitzondering (standaard eerstvolgende roosterwijziging of einde van de dag)."
+        },
+        "duration": {
+          "name": "Duur",
+          "description": "Duur vanaf de begintijd (niet combineren met eindtijd)."
+        },
+        "comments": {
+          "name": "Opmerking",
+          "description": "Optionele opmerking bij de roosteruitzondering."
+        },
+        "availability_code_id": {
+          "name": "Beschikbaarheidscode-ID",
+          "description": "Optioneel Brandweerrooster beschikbaarheidscode-ID."
+        },
+        "ignore_schedule_warnings": {
+          "name": "Roosterwaarschuwingen negeren",
+          "description": "Sla de wijziging ook op als deze onderbezettingswaarschuwingen veroorzaakt."
+        },
+        "channel": {
+          "name": "Kanaal",
+          "description": "Herkomstkanaal dat bij de roosterwijziging wordt vastgelegd."
+        }
       }
     }
   }
