@@ -12,8 +12,6 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
-from homeassistant.core import callback
-from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.util import dt as dt_util
 
 from .coordinator import (
@@ -27,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
 
-    from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+    from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
     from .coordinator import BrandweerroosterDataUpdateCoordinator
@@ -113,55 +111,15 @@ class BrandweerroosterBinarySensor(BrandweerroosterEntity, BinarySensorEntity):
             entity_key=entity_description.key,
         )
         self.entity_description = entity_description
-        self._unsub_expiry: CALLBACK_TYPE | None = None
 
-    async def async_added_to_hass(self) -> None:
-        """Schedule automatic expiry timer when added to Home Assistant."""
-        await super().async_added_to_hass()
-        self._schedule_expiry_timer()
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Cancel scheduled expiry timer when removed from Home Assistant."""
-        self._cancel_expiry_timer()
-        await super().async_will_remove_from_hass()
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Reschedule expiry timer and write state on coordinator updates."""
-        self._schedule_expiry_timer()
-        super()._handle_coordinator_update()
-
-    @callback
-    def _schedule_expiry_timer(self) -> None:
-        """Schedule a state refresh when the active alert window expires."""
-        self._cancel_expiry_timer()
+    def _get_refresh_expiry(self) -> datetime | None:
+        """Return the expiry timestamp for scheduling state refresh."""
         if (
-            self.hass is None
-            or self.coordinator.data is None
+            self.coordinator.data is None
             or self.entity_description.active_until_fn is None
         ):
-            return
-
-        expiry = self.entity_description.active_until_fn(self.coordinator.data)
-        if expiry is not None and expiry > dt_util.utcnow():
-            self._unsub_expiry = async_track_point_in_time(
-                self.hass,
-                self._handle_expiry,
-                expiry,
-            )
-
-    @callback
-    def _handle_expiry(self, _now: datetime) -> None:
-        """Update entity state once the active alert window expires."""
-        self._unsub_expiry = None
-        self.async_write_ha_state()
-
-    @callback
-    def _cancel_expiry_timer(self) -> None:
-        """Cancel any pending expiry timer."""
-        if self._unsub_expiry is not None:
-            self._unsub_expiry()
-            self._unsub_expiry = None
+            return None
+        return self.entity_description.active_until_fn(self.coordinator.data)
 
     @property
     def is_on(self) -> bool | None:

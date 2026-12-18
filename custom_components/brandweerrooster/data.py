@@ -61,6 +61,7 @@ class BrandweerroosterIncident:
     can_respond_until: str | None = None
     external_id: str | None = None
     backup_alert: bool | None = None
+    my_response_status: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

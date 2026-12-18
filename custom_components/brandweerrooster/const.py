@@ -55,3 +55,22 @@ SCHEDULE_CHANNELS = (
     "heartbeat",
 )
 DEFAULT_SCHEDULE_CHANNEL = "app"
+
+SERVICE_RESPOND_TO_INCIDENT = "respond_to_incident"
+ATTR_STATUS = "status"
+ATTR_INCIDENT_ID = "incident_id"
+RESPONSE_STATUS_ACKNOWLEDGED = "acknowledged"
+RESPONSE_STATUS_REJECTED = "rejected"
+INCIDENT_RESPONSE_STATUSES = (
+    RESPONSE_STATUS_ACKNOWLEDGED,
+    RESPONSE_STATUS_REJECTED,
+)
+INCIDENT_RESPONSE_CHANNELS = (
+    "unknown",
+    "phone_call",
+    "smartphone_app",
+    "pager",
+    "home_automation",
+    "other",
+)
+DEFAULT_INCIDENT_RESPONSE_CHANNEL = "home_automation"

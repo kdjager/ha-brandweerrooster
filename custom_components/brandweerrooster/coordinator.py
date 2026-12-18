@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -31,6 +31,8 @@ from .const import (
     CONF_GROUP_ID,
     CONF_MEMBERSHIP_ID,
     CONF_STATION_NAME,
+    CONF_USER_ID,
+    DEFAULT_INCIDENT_RESPONSE_CHANNEL,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SCHEDULE_CHANNEL,
     DOMAIN,
@@ -210,7 +212,40 @@ def _parse_str_list(raw: Any) -> list[str]:
     return result
 
 
-def parse_incident(raw: dict[str, Any]) -> BrandweerroosterIncident | None:
+def _extract_my_response_status(
+    raw_responses: Any,
+    membership_id: int | None,
+    user_id: int | None,
+) -> str | None:
+    """Extract the current user's incident response status when present."""
+    if not isinstance(raw_responses, list) or (
+        membership_id is None and user_id is None
+    ):
+        return None
+
+    fallback_status: str | None = None
+    for item in raw_responses:
+        if not isinstance(item, dict):
+            continue
+        status = _optional_str(item.get("status"))
+        if status is None:
+            continue
+        resp_membership = _parse_optional_int(item.get("membership_id"))
+        if membership_id is not None and resp_membership == membership_id:
+            return status.lower()
+        resp_user = _parse_optional_int(item.get("user_id"))
+        if user_id is not None and resp_user == user_id and fallback_status is None:
+            fallback_status = status.lower()
+
+    return fallback_status
+
+
+def parse_incident(
+    raw: dict[str, Any],
+    *,
+    membership_id: int | None = None,
+    user_id: int | None = None,
+) -> BrandweerroosterIncident | None:
     """Parse a raw API/WebSocket incident payload into a normalized dataclass."""
     raw_id = raw.get("id")
     if raw_id is None or isinstance(raw_id, bool):
@@ -251,6 +286,11 @@ def parse_incident(raw: dict[str, Any]) -> BrandweerroosterIncident | None:
         can_respond_until=_optional_str(raw.get("can_respond_until")),
         external_id=_optional_str(raw.get("external_id")),
         backup_alert=raw_backup if isinstance(raw_backup, bool) else None,
+        my_response_status=_extract_my_response_status(
+            raw.get("incident_responses"),
+            membership_id=membership_id,
+            user_id=user_id,
+        ),
     )
 
 
@@ -268,11 +308,18 @@ def _incident_sort_key(
 def resolve_latest_incident(
     incidents: list[dict[str, Any]],
     station_group_ids: Collection[int],
+    *,
+    membership_id: int | None = None,
+    user_id: int | None = None,
 ) -> BrandweerroosterIncident | None:
     """Resolve the newest incident_alert matching the configured station or crews."""
     alerts: list[BrandweerroosterIncident] = []
     for raw in incidents:
-        incident = parse_incident(raw)
+        incident = parse_incident(
+            raw,
+            membership_id=membership_id,
+            user_id=user_id,
+        )
         if incident is None or incident.incident_type != INCIDENT_TYPE_ALERT:
             continue
         if incident.groups and not any(
@@ -499,7 +546,15 @@ class BrandweerroosterDataUpdateCoordinator(
 
     async def async_handle_ws_incident(self, raw_incident: dict[str, Any]) -> bool:
         """Process a real-time incident from WebSocket only on first appearance."""
-        incident = parse_incident(raw_incident)
+        membership_id = _parse_optional_int(
+            self.config_entry.data.get(CONF_MEMBERSHIP_ID)
+        )
+        user_id = _parse_optional_int(self.config_entry.data.get(CONF_USER_ID))
+        incident = parse_incident(
+            raw_incident,
+            membership_id=membership_id,
+            user_id=user_id,
+        )
         if incident is None:
             return False
 
@@ -559,6 +614,23 @@ class BrandweerroosterDataUpdateCoordinator(
         )
         return True
 
+    def _raise_action_error(
+        self,
+        exception: BrandweerroosterApiClientError,
+        action: str,
+    ) -> NoReturn:
+        """Translate API client errors from user actions into HomeAssistantError."""
+        if isinstance(exception, BrandweerroosterApiClientAuthenticationError):
+            self.config_entry.async_start_reauth(self.hass)
+            msg = f"Authentication failed while {action}: {exception}"
+            raise HomeAssistantError(msg) from exception
+        if isinstance(exception, BrandweerroosterApiClientValidationError):
+            details = exception.schedule_warnings or exception.validation_errors
+            msg = f"{exception} ({details})" if details is not None else str(exception)
+            raise HomeAssistantError(msg) from exception
+        msg = f"Failed while {action}: {exception}"
+        raise HomeAssistantError(msg) from exception
+
     async def async_set_availability(  # noqa: PLR0913
         self,
         *,
@@ -610,24 +682,64 @@ class BrandweerroosterDataUpdateCoordinator(
                 ignore_schedule_warnings=ignore_schedule_warnings,
                 channel=channel,
             )
-        except BrandweerroosterApiClientAuthenticationError as exception:
-            self.config_entry.async_start_reauth(self.hass)
-            msg = f"Authentication failed while updating availability: {exception}"
-            raise HomeAssistantError(msg) from exception
-        except BrandweerroosterApiClientValidationError as exception:
-            details = exception.schedule_warnings or exception.validation_errors
-            msg = f"{exception} ({details})" if details is not None else str(exception)
-            raise HomeAssistantError(msg) from exception
         except BrandweerroosterApiClientError as exception:
-            msg = f"Failed to update Brandweerrooster availability: {exception}"
-            raise HomeAssistantError(msg) from exception
+            self._raise_action_error(exception, "updating availability")
 
         await self.async_request_refresh()
+        return result
+
+    async def async_respond_to_incident(
+        self,
+        *,
+        status: str,
+        incident_id: int | None = None,
+        channel: str = DEFAULT_INCIDENT_RESPONSE_CHANNEL,
+    ) -> dict[str, Any]:
+        """Confirm or decline attendance for the active or specified incident."""
+        latest = self.data.latest_incident if self.data is not None else None
+        if incident_id is None:
+            if latest is None or not is_incident_active(latest, dt_util.utcnow()):
+                msg = "No active incident available to respond to"
+                raise ServiceValidationError(msg)
+            target_incident_id = latest.incident_id
+        else:
+            target_incident_id = incident_id
+
+        membership_id = int(self.config_entry.data[CONF_MEMBERSHIP_ID])
+        try:
+            result = await self.client.async_respond_to_incident(
+                incident_id=target_incident_id,
+                status=status,
+                membership_id=membership_id,
+                channel=channel,
+            )
+        except BrandweerroosterApiClientError as exception:
+            self._raise_action_error(exception, "responding to incident")
+
+        resolved_status = (
+            _optional_str(result.get("status")) if isinstance(result, dict) else None
+        ) or status
+        if (
+            self.data is not None
+            and latest is not None
+            and latest.incident_id == target_incident_id
+        ):
+            self.async_set_updated_data(
+                replace(
+                    self.data,
+                    latest_incident=replace(
+                        latest,
+                        my_response_status=resolved_status.lower(),
+                    ),
+                )
+            )
+
         return result
 
     async def _async_update_data(self) -> BrandweerroosterCoordinatorData:
         """Update data via the Brandweerrooster API client."""
         membership_id = int(self.config_entry.data[CONF_MEMBERSHIP_ID])
+        user_id = _parse_optional_int(self.config_entry.data.get(CONF_USER_ID))
         group_id = int(self.config_entry.data[CONF_GROUP_ID])
 
         try:
@@ -663,13 +775,29 @@ class BrandweerroosterDataUpdateCoordinator(
                 self._mark_incident_seen(parsed.incident_id)
 
         station_group_ids = resolve_station_group_ids(groups, group_id)
-        latest_incident = resolve_latest_incident(incidents, station_group_ids)
+        latest_incident = resolve_latest_incident(
+            incidents,
+            station_group_ids,
+            membership_id=membership_id,
+            user_id=user_id,
+        )
         existing_latest = self.data.latest_incident if self.data is not None else None
         if existing_latest is not None and (
             latest_incident is None
             or _incident_sort_key(existing_latest) > _incident_sort_key(latest_incident)
         ):
             latest_incident = existing_latest
+        elif (
+            existing_latest is not None
+            and latest_incident is not None
+            and existing_latest.incident_id == latest_incident.incident_id
+            and latest_incident.my_response_status is None
+            and existing_latest.my_response_status is not None
+        ):
+            latest_incident = replace(
+                latest_incident,
+                my_response_status=existing_latest.my_response_status,
+            )
 
         return BrandweerroosterCoordinatorData(
             user=user,

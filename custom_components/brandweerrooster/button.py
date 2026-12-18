@@ -1,31 +1,78 @@
 # Copyright (c) 2026 Brandweerrooster
 # SPDX-License-Identifier: MIT
 
-"""Button platform for applying Brandweerrooster availability range updates."""
+"""Button platform for Brandweerrooster availability and incident responses."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
 
+from .const import RESPONSE_STATUS_ACKNOWLEDGED, RESPONSE_STATUS_REJECTED
+from .coordinator import get_incident_active_until, is_incident_active
 from .entity import BrandweerroosterEntity
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Coroutine
+    from datetime import datetime
+
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
     from .coordinator import BrandweerroosterDataUpdateCoordinator
-    from .data import BrandweerroosterConfigEntry
+    from .data import BrandweerroosterConfigEntry, BrandweerroosterCoordinatorData
 
 
 @dataclass(frozen=True, kw_only=True)
 class BrandweerroosterButtonEntityDescription(ButtonEntityDescription):
-    """Describe a Brandweerrooster availability action button."""
+    """Describe a Brandweerrooster action button."""
 
-    available_value: bool | None
+    press_fn: Callable[
+        [BrandweerroosterDataUpdateCoordinator],
+        Coroutine[Any, Any, Any],
+    ]
+    available_fn: Callable[[BrandweerroosterCoordinatorData], bool] | None = None
+    expiry_fn: Callable[[BrandweerroosterCoordinatorData], datetime | None] | None = (
+        None
+    )
+
+
+async def _press_availability_range(
+    coordinator: BrandweerroosterDataUpdateCoordinator,
+    *,
+    available: bool | None,
+) -> None:
+    """Apply an availability update over the selected from/to range."""
+    start_time = coordinator.availability_from
+    end_time = coordinator.availability_to
+    if start_time is None or end_time is None:
+        msg = (
+            "Set both 'Availability from' and 'Availability to' "
+            "before updating availability"
+        )
+        raise ServiceValidationError(msg)
+
+    await coordinator.async_set_availability(
+        available=available,
+        start_time=start_time,
+        end_time=end_time,
+    )
+
+
+def _incident_is_active(data: BrandweerroosterCoordinatorData) -> bool:
+    """Return True when the station currently has an active incident alert."""
+    return is_incident_active(data.latest_incident, dt_util.utcnow())
+
+
+def _incident_active_until(data: BrandweerroosterCoordinatorData) -> datetime | None:
+    """Return the active alert expiry timestamp, if any."""
+    if data.latest_incident is None:
+        return None
+    return get_incident_active_until(data.latest_incident)
 
 
 BUTTON_DESCRIPTIONS: tuple[BrandweerroosterButtonEntityDescription, ...] = (
@@ -33,19 +80,48 @@ BUTTON_DESCRIPTIONS: tuple[BrandweerroosterButtonEntityDescription, ...] = (
         key="mark_available",
         translation_key="mark_available",
         icon="mdi:calendar-check",
-        available_value=True,
+        press_fn=lambda coordinator: _press_availability_range(
+            coordinator,
+            available=True,
+        ),
     ),
     BrandweerroosterButtonEntityDescription(
         key="mark_unavailable",
         translation_key="mark_unavailable",
         icon="mdi:calendar-remove",
-        available_value=False,
+        press_fn=lambda coordinator: _press_availability_range(
+            coordinator,
+            available=False,
+        ),
     ),
     BrandweerroosterButtonEntityDescription(
         key="clear_availability_exception",
         translation_key="clear_availability_exception",
         icon="mdi:calendar-refresh",
-        available_value=None,
+        press_fn=lambda coordinator: _press_availability_range(
+            coordinator,
+            available=None,
+        ),
+    ),
+    BrandweerroosterButtonEntityDescription(
+        key="confirm_incident_response",
+        translation_key="confirm_incident_response",
+        icon="mdi:check-circle",
+        press_fn=lambda coordinator: coordinator.async_respond_to_incident(
+            status=RESPONSE_STATUS_ACKNOWLEDGED,
+        ),
+        available_fn=_incident_is_active,
+        expiry_fn=_incident_active_until,
+    ),
+    BrandweerroosterButtonEntityDescription(
+        key="decline_incident_response",
+        translation_key="decline_incident_response",
+        icon="mdi:close-circle",
+        press_fn=lambda coordinator: coordinator.async_respond_to_incident(
+            status=RESPONSE_STATUS_REJECTED,
+        ),
+        available_fn=_incident_is_active,
+        expiry_fn=_incident_active_until,
     ),
 )
 
@@ -67,7 +143,7 @@ async def async_setup_entry(
 
 
 class BrandweerroosterButton(BrandweerroosterEntity, ButtonEntity):
-    """Representation of a Brandweerrooster availability action button."""
+    """Representation of a Brandweerrooster action button."""
 
     entity_description: BrandweerroosterButtonEntityDescription
 
@@ -83,19 +159,24 @@ class BrandweerroosterButton(BrandweerroosterEntity, ButtonEntity):
         )
         self.entity_description = entity_description
 
-    async def async_press(self) -> None:
-        """Apply the configured availability status over the selected date range."""
-        start_time = self.coordinator.availability_from
-        end_time = self.coordinator.availability_to
-        if start_time is None or end_time is None:
-            msg = (
-                "Set both 'Availability from' and 'Availability to' "
-                "before updating availability"
-            )
-            raise ServiceValidationError(msg)
+    def _get_refresh_expiry(self) -> datetime | None:
+        """Return expiry timestamp when button availability depends on a timer."""
+        if self.coordinator.data is None or self.entity_description.expiry_fn is None:
+            return None
+        return self.entity_description.expiry_fn(self.coordinator.data)
 
-        await self.coordinator.async_set_availability(
-            available=self.entity_description.available_value,
-            start_time=start_time,
-            end_time=end_time,
-        )
+    @property
+    def available(self) -> bool:
+        """Return True if the button is currently available to press."""
+        if not super().available:
+            return False
+        if (
+            self.coordinator.data is not None
+            and self.entity_description.available_fn is not None
+        ):
+            return self.entity_description.available_fn(self.coordinator.data)
+        return True
+
+    async def async_press(self) -> None:
+        """Execute the button's configured action."""
+        await self.entity_description.press_fn(self.coordinator)

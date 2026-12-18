@@ -5,11 +5,21 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import ATTRIBUTION, CONF_STATION_NAME, DOMAIN
 from .coordinator import BrandweerroosterDataUpdateCoordinator
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from homeassistant.core import CALLBACK_TYPE
 
 
 class BrandweerroosterEntity(
@@ -30,6 +40,7 @@ class BrandweerroosterEntity(
         entry = coordinator.config_entry
         station_name = entry.data.get(CONF_STATION_NAME, entry.title)
 
+        self._unsub_expiry: CALLBACK_TYPE | None = None
         self._attr_unique_id = f"{entry.entry_id}_{entity_key}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
@@ -39,3 +50,51 @@ class BrandweerroosterEntity(
             entry_type=DeviceEntryType.SERVICE,
             configuration_url="https://www.brandweerrooster.nl",
         )
+
+    def _get_refresh_expiry(self) -> datetime | None:
+        """Return optional UTC timestamp at which entity state should refresh."""
+        return None
+
+    async def async_added_to_hass(self) -> None:
+        """Schedule optional expiry timer when added to Home Assistant."""
+        await super().async_added_to_hass()
+        self._schedule_expiry_timer()
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Cancel scheduled expiry timer when removed from Home Assistant."""
+        self._cancel_expiry_timer()
+        await super().async_will_remove_from_hass()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Reschedule expiry timer and write state on coordinator updates."""
+        self._schedule_expiry_timer()
+        super()._handle_coordinator_update()
+
+    @callback
+    def _schedule_expiry_timer(self) -> None:
+        """Schedule a state refresh at the entity's next expiry timestamp."""
+        self._cancel_expiry_timer()
+        if self.hass is None or self.coordinator.data is None:
+            return
+
+        expiry = self._get_refresh_expiry()
+        if expiry is not None and expiry > dt_util.utcnow():
+            self._unsub_expiry = async_track_point_in_time(
+                self.hass,
+                self._handle_expiry,
+                expiry,
+            )
+
+    @callback
+    def _handle_expiry(self, _now: datetime) -> None:
+        """Refresh entity state when the scheduled expiry timestamp is reached."""
+        self._unsub_expiry = None
+        self.async_write_ha_state()
+
+    @callback
+    def _cancel_expiry_timer(self) -> None:
+        """Cancel any pending expiry timer."""
+        if self._unsub_expiry is not None:
+            self._unsub_expiry()
+            self._unsub_expiry = None

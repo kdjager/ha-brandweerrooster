@@ -434,6 +434,8 @@ def test_services_yaml_matches_strings_json() -> None:
         (INTEGRATION_DIR / "strings.json").read_text(encoding="utf-8")
     )
 
-    yaml_fields = set(services_yaml["set_availability"]["fields"].keys())
-    strings_fields = set(strings["services"]["set_availability"]["fields"].keys())
-    assert yaml_fields == strings_fields
+    assert set(services_yaml.keys()) == set(strings["services"].keys())
+    for service_name, service_spec in services_yaml.items():
+        yaml_fields = set(service_spec["fields"].keys())
+        strings_fields = set(strings["services"][service_name]["fields"].keys())
+        assert yaml_fields == strings_fields

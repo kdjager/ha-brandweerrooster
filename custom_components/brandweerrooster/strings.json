@@ -68,6 +68,12 @@
       },
       "clear_availability_exception": {
         "name": "Clear availability exception"
+      },
+      "confirm_incident_response": {
+        "name": "Confirm incident response"
+      },
+      "decline_incident_response": {
+        "name": "Decline incident response"
       }
     },
     "datetime": {
@@ -97,6 +103,12 @@
         "available": "Available",
         "unavailable": "Unavailable",
         "clear": "Clear exception"
+      }
+    },
+    "incident_response_status": {
+      "options": {
+        "acknowledged": "Confirm (acknowledged)",
+        "rejected": "Decline (rejected)"
       }
     }
   },
@@ -140,6 +152,28 @@
         "channel": {
           "name": "Channel",
           "description": "Origin channel recorded for the schedule change."
+        }
+      }
+    },
+    "respond_to_incident": {
+      "name": "Respond to incident",
+      "description": "Confirm or decline attendance for an active or specific Brandweerrooster incident.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Station",
+          "description": "Brandweerrooster station entry to respond for (optional when only one station or incident ID matches)."
+        },
+        "status": {
+          "name": "Response",
+          "description": "Confirm (acknowledged) or decline (rejected) attendance."
+        },
+        "incident_id": {
+          "name": "Incident ID",
+          "description": "Target incident ID (defaults to the current active alert)."
+        },
+        "channel": {
+          "name": "Channel",
+          "description": "Origin channel recorded for the incident response."
         }
       }
     }

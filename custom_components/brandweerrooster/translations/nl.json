@@ -68,6 +68,12 @@
       },
       "clear_availability_exception": {
         "name": "Uitzondering wissen"
+      },
+      "confirm_incident_response": {
+        "name": "Opkomst bevestigen"
+      },
+      "decline_incident_response": {
+        "name": "Opkomst weigeren"
       }
     },
     "datetime": {
@@ -97,6 +103,12 @@
         "available": "Beschikbaar",
         "unavailable": "Niet beschikbaar",
         "clear": "Uitzondering wissen"
+      }
+    },
+    "incident_response_status": {
+      "options": {
+        "acknowledged": "Bevestigen (opkomst)",
+        "rejected": "Weigeren (afmelden)"
       }
     }
   },
@@ -140,6 +152,28 @@
         "channel": {
           "name": "Kanaal",
           "description": "Herkomstkanaal dat bij de roosterwijziging wordt vastgelegd."
+        }
+      }
+    },
+    "respond_to_incident": {
+      "name": "Reageren op melding",
+      "description": "Bevestig of weiger je opkomst voor een actieve of specifieke Brandweerrooster-melding.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Kazerne",
+          "description": "De Brandweerrooster-kazerne om voor te reageren (optioneel bij één kazerne of overeenkomend meldings-ID)."
+        },
+        "status": {
+          "name": "Reactie",
+          "description": "Bevestig (acknowledged) of weiger (rejected) je opkomst."
+        },
+        "incident_id": {
+          "name": "Meldings-ID",
+          "description": "Doel-meldings-ID (standaard de huidige actieve melding)."
+        },
+        "channel": {
+          "name": "Kanaal",
+          "description": "Herkomstkanaal dat bij de opkomstreactie wordt vastgelegd."
         }
       }
     }

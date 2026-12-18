@@ -126,6 +126,8 @@ async def test_datetime_and_button_range_workflow(
             "mark_available",
             "mark_unavailable",
             "clear_availability_exception",
+            "confirm_incident_response",
+            "decline_incident_response",
         }
 
         from_id = dt_entities["availability_from"]

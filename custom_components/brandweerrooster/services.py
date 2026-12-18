@@ -21,10 +21,17 @@ from .const import (
     ATTR_DURATION,
     ATTR_END_TIME,
     ATTR_IGNORE_SCHEDULE_WARNINGS,
+    ATTR_INCIDENT_ID,
     ATTR_START_TIME,
+    ATTR_STATUS,
+    DEFAULT_INCIDENT_RESPONSE_CHANNEL,
     DEFAULT_SCHEDULE_CHANNEL,
     DOMAIN,
+    INCIDENT_RESPONSE_CHANNELS,
+    RESPONSE_STATUS_ACKNOWLEDGED,
+    RESPONSE_STATUS_REJECTED,
     SCHEDULE_CHANNELS,
+    SERVICE_RESPOND_TO_INCIDENT,
     SERVICE_SET_AVAILABILITY,
 )
 
@@ -50,6 +57,18 @@ def _parse_available(value: Any) -> bool | None:
     raise vol.Invalid(msg)
 
 
+def _parse_response_status(value: Any) -> str:
+    """Parse incident response status into acknowledged or rejected."""
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {RESPONSE_STATUS_ACKNOWLEDGED, "confirm", "accepted"}:
+            return RESPONSE_STATUS_ACKNOWLEDGED
+        if normalized in {RESPONSE_STATUS_REJECTED, "decline", "declined"}:
+            return RESPONSE_STATUS_REJECTED
+    msg = f"Invalid incident response status: {value!r}"
+    raise vol.Invalid(msg)
+
+
 SERVICE_SET_AVAILABILITY_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
@@ -63,6 +82,18 @@ SERVICE_SET_AVAILABILITY_SCHEMA = vol.Schema(
         vol.Optional(ATTR_CHANNEL, default=DEFAULT_SCHEDULE_CHANNEL): vol.In(
             SCHEDULE_CHANNELS
         ),
+    }
+)
+
+SERVICE_RESPOND_TO_INCIDENT_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(ATTR_STATUS): _parse_response_status,
+        vol.Optional(ATTR_INCIDENT_ID): cv.positive_int,
+        vol.Optional(
+            ATTR_CHANNEL,
+            default=DEFAULT_INCIDENT_RESPONSE_CHANNEL,
+        ): vol.In(INCIDENT_RESPONSE_CHANNELS),
     }
 )
 
@@ -98,30 +129,85 @@ def _resolve_target_entry(
     return loaded_entries[0]
 
 
+def _entry_owns_incident(
+    entry: BrandweerroosterConfigEntry,
+    incident_id: int,
+) -> bool:
+    """Return True if the config entry coordinator holds the given incident ID."""
+    data = entry.runtime_data.coordinator.data
+    if data is None:
+        return False
+    if (
+        data.latest_incident is not None
+        and data.latest_incident.incident_id == incident_id
+    ):
+        return True
+    return any(item.get("id") == incident_id for item in data.incidents)
+
+
+def _resolve_incident_target_entry(
+    hass: HomeAssistant,
+    entry_id: str | None,
+    incident_id: int | None,
+) -> BrandweerroosterConfigEntry:
+    """Resolve target entry by explicit ID, matching incident ID, or single entry."""
+    if entry_id is None and incident_id is not None:
+        matching = [
+            entry
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if entry.state is ConfigEntryState.LOADED
+            and _entry_owns_incident(entry, incident_id)
+        ]
+        if len(matching) == 1:
+            return matching[0]
+    return _resolve_target_entry(hass, entry_id)
+
+
 async def async_setup_services(hass: HomeAssistant) -> None:
     """Register Brandweerrooster Home Assistant services."""
-    if hass.services.has_service(DOMAIN, SERVICE_SET_AVAILABILITY):
-        return
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_AVAILABILITY):
 
-    async def _handle_set_availability(call: ServiceCall) -> None:
-        entry = _resolve_target_entry(
-            hass,
-            call.data.get(ATTR_CONFIG_ENTRY_ID),
-        )
-        await entry.runtime_data.coordinator.async_set_availability(
-            available=call.data[ATTR_AVAILABLE],
-            start_time=call.data.get(ATTR_START_TIME),
-            end_time=call.data.get(ATTR_END_TIME),
-            duration=call.data.get(ATTR_DURATION),
-            comments=call.data.get(ATTR_COMMENTS),
-            availability_code_id=call.data.get(ATTR_AVAILABILITY_CODE_ID),
-            ignore_schedule_warnings=call.data[ATTR_IGNORE_SCHEDULE_WARNINGS],
-            channel=call.data[ATTR_CHANNEL],
+        async def _handle_set_availability(call: ServiceCall) -> None:
+            entry = _resolve_target_entry(
+                hass,
+                call.data.get(ATTR_CONFIG_ENTRY_ID),
+            )
+            await entry.runtime_data.coordinator.async_set_availability(
+                available=call.data[ATTR_AVAILABLE],
+                start_time=call.data.get(ATTR_START_TIME),
+                end_time=call.data.get(ATTR_END_TIME),
+                duration=call.data.get(ATTR_DURATION),
+                comments=call.data.get(ATTR_COMMENTS),
+                availability_code_id=call.data.get(ATTR_AVAILABILITY_CODE_ID),
+                ignore_schedule_warnings=call.data[ATTR_IGNORE_SCHEDULE_WARNINGS],
+                channel=call.data[ATTR_CHANNEL],
+            )
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_AVAILABILITY,
+            _handle_set_availability,
+            schema=SERVICE_SET_AVAILABILITY_SCHEMA,
         )
 
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_SET_AVAILABILITY,
-        _handle_set_availability,
-        schema=SERVICE_SET_AVAILABILITY_SCHEMA,
-    )
+    if not hass.services.has_service(DOMAIN, SERVICE_RESPOND_TO_INCIDENT):
+
+        async def _handle_respond_to_incident(call: ServiceCall) -> None:
+            incident_id: int | None = call.data.get(ATTR_INCIDENT_ID)
+            entry = _resolve_incident_target_entry(
+                hass,
+                call.data.get(ATTR_CONFIG_ENTRY_ID),
+                incident_id,
+            )
+            await entry.runtime_data.coordinator.async_respond_to_incident(
+                status=call.data[ATTR_STATUS],
+                incident_id=incident_id,
+                channel=call.data[ATTR_CHANNEL],
+            )
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_RESPOND_TO_INCIDENT,
+            _handle_respond_to_incident,
+            schema=SERVICE_RESPOND_TO_INCIDENT_SCHEMA,
+        )

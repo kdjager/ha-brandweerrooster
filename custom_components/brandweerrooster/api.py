@@ -302,6 +302,29 @@ class BrandweerroosterApiClient:
         )
         return result
 
+    async def async_respond_to_incident(
+        self,
+        incident_id: int,
+        *,
+        status: str,
+        membership_id: int | None = None,
+        channel: str = "home_automation",
+    ) -> dict[str, Any]:
+        """Confirm or decline attendance for an incident."""
+        payload: dict[str, Any] = {
+            "status": status,
+            "channel": channel,
+        }
+        if membership_id is not None:
+            payload["membership_id"] = membership_id
+
+        result: dict[str, Any] = await self._api_wrapper(
+            method="POST",
+            endpoint=f"/incidents/{incident_id}/incident_responses",
+            data=payload,
+        )
+        return result
+
     async def _api_wrapper(
         self,
         method: str,

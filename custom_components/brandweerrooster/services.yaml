@@ -59,3 +59,38 @@ set_availability:
             - "pager"
             - "phone"
             - "sms"
+
+respond_to_incident:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: brandweerrooster
+    status:
+      required: true
+      example: "acknowledged"
+      selector:
+        select:
+          options:
+            - "acknowledged"
+            - "rejected"
+          translation_key: incident_response_status
+    incident_id:
+      required: false
+      selector:
+        number:
+          min: 1
+          mode: box
+    channel:
+      required: false
+      default: "home_automation"
+      selector:
+        select:
+          options:
+            - "home_automation"
+            - "smartphone_app"
+            - "phone_call"
+            - "pager"
+            - "other"
+            - "unknown"
