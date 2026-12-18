@@ -53,6 +53,17 @@
       "wrong_account": "Log in met hetzelfde Brandweerrooster-account als oorspronkelijk geconfigureerd."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Meldingsinstellingen",
+        "description": "Kies welke meldingen van deze kazerne Home Assistant-updates en events moeten triggeren.",
+        "data": {
+          "alert_filter": "Te ontvangen meldingen"
+        }
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "active_alert": {
@@ -109,6 +120,12 @@
       "options": {
         "acknowledged": "Bevestigen (opkomst)",
         "rejected": "Weigeren (afmelden)"
+      }
+    },
+    "alert_filter": {
+      "options": {
+        "all_station_alerts": "Altijd alle meldingen van de kazerne ontvangen",
+        "alerted_only": "Alleen meldingen ontvangen waarvoor ik specifiek ben gealarmeerd"
       }
     }
   },

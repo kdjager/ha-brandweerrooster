@@ -28,12 +28,17 @@ from .api import (
 )
 from .const import (
     ACTIVE_ALERT_FALLBACK_WINDOW,
+    ALERT_FILTER_ALERTED_ONLY,
+    ALERT_FILTER_OPTIONS,
+    ALERTED_RESPONSE_STATUSES,
     AVAILABILITY_AVAILABLE,
     AVAILABILITY_UNAVAILABLE,
+    CONF_ALERT_FILTER,
     CONF_GROUP_ID,
     CONF_MEMBERSHIP_ID,
     CONF_STATION_NAME,
     CONF_USER_ID,
+    DEFAULT_ALERT_FILTER,
     DEFAULT_INCIDENT_RESPONSE_CHANNEL,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SCHEDULE_CHANNEL,
@@ -221,32 +226,68 @@ def _parse_str_list(raw: Any) -> list[str]:
     return result
 
 
-def _extract_my_response_status(
+def _is_alerted_response(item: dict[str, Any]) -> bool:
+    """Return True if an incident response entry indicates the user was alerted."""
+    if _optional_str(item.get("alerted_at")) is not None:
+        return True
+    status = _optional_str(item.get("status"))
+    return status is not None and status.lower() in ALERTED_RESPONSE_STATUSES
+
+
+def _extract_my_response_details(
     raw_responses: Any,
     membership_id: int | None,
     user_id: int | None,
-) -> str | None:
-    """Extract the current user's incident response status when present."""
+) -> tuple[str | None, str | None, bool]:
+    """Extract current user's response status, alerted_at, and alerted flag."""
     if not isinstance(raw_responses, list) or (
         membership_id is None and user_id is None
     ):
-        return None
+        return (None, None, False)
 
-    fallback_status: str | None = None
+    best_priority: tuple[bool, bool] | None = None
+    best_status: str | None = None
+    best_alerted_at: str | None = None
+    any_alerted = False
+
     for item in raw_responses:
         if not isinstance(item, dict):
             continue
-        status = _optional_str(item.get("status"))
-        if status is None:
-            continue
         resp_membership = _parse_optional_int(item.get("membership_id"))
-        if membership_id is not None and resp_membership == membership_id:
-            return status.lower()
         resp_user = _parse_optional_int(item.get("user_id"))
-        if user_id is not None and resp_user == user_id and fallback_status is None:
-            fallback_status = status.lower()
+        is_membership_match = (
+            membership_id is not None and resp_membership == membership_id
+        )
+        is_user_match = user_id is not None and resp_user == user_id
+        if not is_membership_match and not is_user_match:
+            continue
 
-    return fallback_status
+        item_alerted = _is_alerted_response(item)
+        any_alerted = any_alerted or item_alerted
+        priority = (item_alerted, is_membership_match)
+        if best_priority is None or priority > best_priority:
+            best_priority = priority
+            raw_status = _optional_str(item.get("status"))
+            best_status = raw_status.lower() if raw_status is not None else None
+            best_alerted_at = _optional_str(item.get("alerted_at"))
+
+    return (best_status, best_alerted_at, any_alerted)
+
+
+def _has_incident_responses(raw: dict[str, Any]) -> bool:
+    """Return True if raw payload includes a non-empty incident_responses list."""
+    responses = raw.get("incident_responses")
+    return isinstance(responses, list) and len(responses) > 0
+
+
+def _should_include_incident(
+    incident: BrandweerroosterIncident,
+    alert_filter: str,
+) -> bool:
+    """Return True if the incident satisfies the configured alert filter."""
+    if alert_filter == ALERT_FILTER_ALERTED_ONLY:
+        return incident.user_was_alerted
+    return True
 
 
 def _validate_coordinates(
@@ -423,6 +464,11 @@ def parse_incident(
         location_str = _optional_str(raw_location)
 
     station_coords = _resolve_station_coordinates(station)
+    my_response_status, alerted_at, user_was_alerted = _extract_my_response_details(
+        raw.get("incident_responses"),
+        membership_id=membership_id,
+        user_id=user_id,
+    )
     distance_km = (
         _haversine_km(
             station_coords[0],
@@ -464,11 +510,9 @@ def parse_incident(
         can_respond_until=_optional_str(raw.get("can_respond_until")),
         external_id=_optional_str(raw.get("external_id")),
         backup_alert=raw_backup if isinstance(raw_backup, bool) else None,
-        my_response_status=_extract_my_response_status(
-            raw.get("incident_responses"),
-            membership_id=membership_id,
-            user_id=user_id,
-        ),
+        my_response_status=my_response_status,
+        user_was_alerted=user_was_alerted,
+        alerted_at=alerted_at,
     )
 
 
@@ -483,15 +527,16 @@ def _incident_sort_key(
     )
 
 
-def resolve_latest_incident(
+def resolve_latest_incident(  # noqa: PLR0913
     incidents: list[dict[str, Any]],
     station_group_ids: Collection[int],
     *,
     membership_id: int | None = None,
     user_id: int | None = None,
     station: dict[str, Any] | None = None,
+    alert_filter: str = DEFAULT_ALERT_FILTER,
 ) -> BrandweerroosterIncident | None:
-    """Resolve the newest incident_alert matching the configured station or crews."""
+    """Resolve the newest incident_alert matching station, crews, and filter."""
     alerts: list[BrandweerroosterIncident] = []
     for raw in incidents:
         incident = parse_incident(
@@ -505,6 +550,8 @@ def resolve_latest_incident(
         if incident.groups and not any(
             gid in station_group_ids for gid in incident.groups
         ):
+            continue
+        if not _should_include_incident(incident, alert_filter):
             continue
         alerts.append(incident)
 
@@ -699,6 +746,14 @@ class BrandweerroosterDataUpdateCoordinator(
         """Store the selected end date/time for availability updates."""
         self.availability_to = ensure_local_datetime(value)
 
+    @property
+    def alert_filter(self) -> str:
+        """Return the configured alert filter option for this station."""
+        value = self.config_entry.options.get(CONF_ALERT_FILTER, DEFAULT_ALERT_FILTER)
+        if value in ALERT_FILTER_OPTIONS:
+            return str(value)
+        return DEFAULT_ALERT_FILTER
+
     def _mark_incident_seen(self, incident_id: int) -> bool:
         """Record an incident ID if unseen; return False when already seen."""
         if incident_id in self._seen_incident_ids:
@@ -724,7 +779,7 @@ class BrandweerroosterDataUpdateCoordinator(
             **asdict(incident),
         }
 
-    async def _async_enrich_ws_incident(
+    async def _async_enrich_ws_incident(  # noqa: PLR0913
         self,
         raw_incident: dict[str, Any],
         incident: BrandweerroosterIncident,
@@ -732,14 +787,19 @@ class BrandweerroosterDataUpdateCoordinator(
         membership_id: int | None,
         user_id: int | None,
         station: dict[str, Any] | None,
-    ) -> tuple[dict[str, Any], BrandweerroosterIncident]:
-        """Fetch full incident details via REST when WS lacks location or GPS."""
-        if (
-            incident.latitude is not None
-            and incident.longitude is not None
-            and incident.formatted_address is not None
-        ):
-            return raw_incident, incident
+        require_responses: bool = False,
+    ) -> tuple[dict[str, Any], BrandweerroosterIncident, bool]:
+        """Fetch full incident details via REST when WS lacks location or responses."""
+        needs_location = (
+            incident.latitude is None
+            or incident.longitude is None
+            or incident.formatted_address is None
+        )
+        needs_responses = require_responses and not _has_incident_responses(
+            raw_incident
+        )
+        if not needs_location and not needs_responses:
+            return raw_incident, incident, False
 
         try:
             enriched_raw = await self.client.async_get_incident(incident.incident_id)
@@ -749,10 +809,10 @@ class BrandweerroosterDataUpdateCoordinator(
                 incident.incident_id,
                 exception,
             )
-            return raw_incident, incident
+            return raw_incident, incident, True
 
         if not isinstance(enriched_raw, dict):
-            return raw_incident, incident
+            return raw_incident, incident, True
 
         merged_raw = {**raw_incident, **enriched_raw}
         enriched = parse_incident(
@@ -762,8 +822,8 @@ class BrandweerroosterDataUpdateCoordinator(
             station=station,
         )
         if enriched is None:
-            return raw_incident, incident
-        return merged_raw, enriched
+            return raw_incident, incident, True
+        return merged_raw, enriched, True
 
     async def async_handle_ws_incident(self, raw_incident: dict[str, Any]) -> bool:
         """Process a real-time incident from WebSocket only on first appearance."""
@@ -807,20 +867,48 @@ class BrandweerroosterDataUpdateCoordinator(
             )
             return False
 
-        if not self._mark_incident_seen(incident.incident_id):
+        if incident.incident_id in self._seen_incident_ids:
             LOGGER.debug(
                 "Ignoring duplicate update for already-seen incident %s",
                 incident.incident_id,
             )
             return False
 
-        raw_incident, incident = await self._async_enrich_ws_incident(
-            raw_incident,
-            incident,
-            membership_id=membership_id,
-            user_id=user_id,
-            station=station,
-        )
+        enriched_via_rest = False
+        alert_filter = self.alert_filter
+        if alert_filter == ALERT_FILTER_ALERTED_ONLY and not _should_include_incident(
+            incident, alert_filter
+        ):
+            if not _has_incident_responses(raw_incident):
+                (
+                    raw_incident,
+                    incident,
+                    enriched_via_rest,
+                ) = await self._async_enrich_ws_incident(
+                    raw_incident,
+                    incident,
+                    membership_id=membership_id,
+                    user_id=user_id,
+                    station=station,
+                    require_responses=True,
+                )
+            if not _should_include_incident(incident, alert_filter):
+                LOGGER.debug(
+                    "Ignoring WebSocket incident %s because user was not alerted",
+                    incident.incident_id,
+                )
+                return False
+
+        self._mark_incident_seen(incident.incident_id)
+
+        if not enriched_via_rest:
+            raw_incident, incident, _ = await self._async_enrich_ws_incident(
+                raw_incident,
+                incident,
+                membership_id=membership_id,
+                user_id=user_id,
+                station=station,
+            )
 
         if self.data is not None:
             updated_incidents = [
@@ -999,25 +1087,42 @@ class BrandweerroosterDataUpdateCoordinator(
             nested_key="combined_schedule",
         )
         incidents = _extract_list(incidents_raw, "incidents")
-
-        for raw_incident in incidents:
-            parsed = parse_incident(raw_incident)
-            if parsed is not None:
-                self._mark_incident_seen(parsed.incident_id)
-
+        now = dt_util.utcnow()
+        alert_filter = self.alert_filter
         station = _find_station(groups, group_id)
         station_group_ids = resolve_station_group_ids(groups, group_id)
+
+        for raw_incident in incidents:
+            parsed = parse_incident(
+                raw_incident,
+                membership_id=membership_id,
+                user_id=user_id,
+                station=station,
+            )
+            if parsed is not None and (
+                alert_filter != ALERT_FILTER_ALERTED_ONLY
+                or _should_include_incident(parsed, alert_filter)
+                or not is_incident_active(parsed, now)
+            ):
+                self._mark_incident_seen(parsed.incident_id)
+
         latest_incident = resolve_latest_incident(
             incidents,
             station_group_ids,
             membership_id=membership_id,
             user_id=user_id,
             station=station,
+            alert_filter=alert_filter,
         )
         existing_latest = self.data.latest_incident if self.data is not None else None
-        if existing_latest is not None and (
-            latest_incident is None
-            or _incident_sort_key(existing_latest) > _incident_sort_key(latest_incident)
+        if (
+            existing_latest is not None
+            and _should_include_incident(existing_latest, alert_filter)
+            and (
+                latest_incident is None
+                or _incident_sort_key(existing_latest)
+                > _incident_sort_key(latest_incident)
+            )
         ):
             latest_incident = existing_latest
         elif (
@@ -1038,7 +1143,7 @@ class BrandweerroosterDataUpdateCoordinator(
             station=station,
             schedule=schedule,
             incidents=incidents,
-            availability=resolve_availability(schedule, dt_util.utcnow()),
+            availability=resolve_availability(schedule, now),
             latest_incident=latest_incident,
             station_group_ids=station_group_ids,
         )

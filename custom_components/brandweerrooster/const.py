@@ -74,3 +74,15 @@ INCIDENT_RESPONSE_CHANNELS = (
     "other",
 )
 DEFAULT_INCIDENT_RESPONSE_CHANNEL = "home_automation"
+
+CONF_ALERT_FILTER = "alert_filter"
+ALERT_FILTER_ALL = "all_station_alerts"
+ALERT_FILTER_ALERTED_ONLY = "alerted_only"
+DEFAULT_ALERT_FILTER = ALERT_FILTER_ALL
+ALERT_FILTER_OPTIONS = (
+    ALERT_FILTER_ALL,
+    ALERT_FILTER_ALERTED_ONLY,
+)
+ALERTED_RESPONSE_STATUSES = frozenset(
+    {"pending", "acknowledged", "rejected", "expired"}
+)

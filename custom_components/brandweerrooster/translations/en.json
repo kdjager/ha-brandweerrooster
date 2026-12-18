@@ -53,6 +53,17 @@
       "wrong_account": "Please sign in with the same Brandweerrooster account that was originally configured."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Alert settings",
+        "description": "Choose which alerts from this station should trigger Home Assistant updates and events.",
+        "data": {
+          "alert_filter": "Alerts to receive"
+        }
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "active_alert": {
@@ -109,6 +120,12 @@
       "options": {
         "acknowledged": "Confirm (acknowledged)",
         "rejected": "Decline (rejected)"
+      }
+    },
+    "alert_filter": {
+      "options": {
+        "all_station_alerts": "Always receive all alerts from the station",
+        "alerted_only": "Receive only those alerts for which I have been specifically alerted"
       }
     }
   },
