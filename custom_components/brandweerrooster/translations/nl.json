@@ -56,10 +56,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Meldingsinstellingen",
-        "description": "Kies welke meldingen van deze kazerne Home Assistant-updates en events moeten triggeren.",
+        "title": "Brandweerrooster-instellingen",
+        "description": "Stel de meldingsfiltering in en hoe vaak gegevens van Brandweerrooster worden ververst.",
         "data": {
-          "alert_filter": "Te ontvangen meldingen"
+          "alert_filter": "Te ontvangen meldingen",
+          "scan_interval": "Verversingsinterval"
+        },
+        "data_description": {
+          "scan_interval": "Hoe vaak beschikbaarheid, taken en meldingen via de API worden ververst (1–60 minuten). Realtime WebSocket-meldingen blijven direct binnenkomen."
         }
       }
     }
@@ -191,6 +195,28 @@
         "channel": {
           "name": "Kanaal",
           "description": "Herkomstkanaal dat bij de opkomstreactie wordt vastgelegd."
+        }
+      }
+    },
+    "play_incident_tts": {
+      "name": "Melding uitspreken (TTS)",
+      "description": "Speel de Brandweerrooster tekst-naar-spraak-audio voor de laatste of opgegeven melding af op een of meer mediaspelers.",
+      "fields": {
+        "entity_id": {
+          "name": "Mediaspeler",
+          "description": "Doel-mediaspeler(s) om de meldingsaudio op af te spelen."
+        },
+        "config_entry_id": {
+          "name": "Kazerne",
+          "description": "Brandweerrooster-kazerne (optioneel bij één kazerne of overeenkomend meldings-ID)."
+        },
+        "incident_id": {
+          "name": "Meldings-ID",
+          "description": "Doel-meldings-ID (standaard de laatste melding)."
+        },
+        "announce": {
+          "name": "Aankondigen (announce)",
+          "description": "Speel af als spraakaankondiging wanneer ondersteund door de mediaspeler."
         }
       }
     }

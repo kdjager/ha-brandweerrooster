@@ -11,7 +11,9 @@ import re
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NoReturn
+from urllib.parse import urlparse
 
+from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     HomeAssistantError,
@@ -41,13 +43,16 @@ from .const import (
     DEFAULT_ALERT_FILTER,
     DEFAULT_INCIDENT_RESPONSE_CHANNEL,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_SCAN_INTERVAL_MINUTES,
     DEFAULT_SCHEDULE_CHANNEL,
     DOMAIN,
     EVENT_INCIDENT,
     INACTIVE_INCIDENT_STATES,
     INCIDENT_TYPE_ALERT,
     LOGGER,
+    MAX_SCAN_INTERVAL_MINUTES,
     MAX_SEEN_INCIDENT_IDS,
+    MIN_SCAN_INTERVAL_MINUTES,
 )
 from .data import (
     BrandweerroosterAvailability,
@@ -188,6 +193,37 @@ def _optional_str(value: Any) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+_MEDIA_MIME_BY_EXTENSION = {
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".aac": "audio/aac",
+    ".m4a": "audio/mp4",
+}
+
+
+def normalize_media_url(raw: Any) -> str | None:
+    """Normalize an API media URL into an absolute HTTP(S) URL or None."""
+    text = _optional_str(raw)
+    if text is None:
+        return None
+    if text.startswith(("https://", "http://")):
+        return text
+    if text.startswith("//"):
+        return f"https:{text}"
+    if text.startswith("/"):
+        return f"https://www.brandweerrooster.nl{text}"
+    return None
+
+
+def infer_audio_mime_type(url: str) -> str:
+    """Infer audio MIME type from a media URL path."""
+    path = urlparse(url).path.lower()
+    for ext, mime in _MEDIA_MIME_BY_EXTENSION.items():
+        if path.endswith(ext):
+            return mime
+    return "audio/mpeg"
 
 
 def _optional_float(value: Any) -> float | None:
@@ -586,8 +622,9 @@ def parse_incident(
         task_ids=task_ids,
         task_names=task_names,
         radio_channels=_parse_str_list(raw.get("radio_channels")),
-        message_to_speech_url=_optional_str(raw.get("message_to_speech_url")),
-        alert_tone_url=_optional_str(raw.get("alert_tone_url")),
+        message_to_speech_url=normalize_media_url(raw.get("message_to_speech_url")),
+        alert_tone_url=normalize_media_url(raw.get("alert_tone_url")),
+        tts_repeat_count=_parse_optional_int(raw.get("tts_repeat_count")),
         can_respond_until=_optional_str(raw.get("can_respond_until")),
         external_id=_optional_str(raw.get("external_id")),
         backup_alert=raw_backup if isinstance(raw_backup, bool) else None,
@@ -795,6 +832,19 @@ def resolve_availability(
     )
 
 
+def resolve_scan_interval(options: Mapping[str, Any]) -> timedelta:
+    """Resolve the configured polling interval from config entry options."""
+    raw_value = options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_MINUTES)
+    if raw_value is None or isinstance(raw_value, bool):
+        return DEFAULT_SCAN_INTERVAL
+    try:
+        minutes = int(raw_value)
+    except TypeError, ValueError:
+        return DEFAULT_SCAN_INTERVAL
+    clamped = max(MIN_SCAN_INTERVAL_MINUTES, min(MAX_SCAN_INTERVAL_MINUTES, minutes))
+    return timedelta(minutes=clamped)
+
+
 class BrandweerroosterDataUpdateCoordinator(
     DataUpdateCoordinator[BrandweerroosterCoordinatorData],
 ):
@@ -813,7 +863,7 @@ class BrandweerroosterDataUpdateCoordinator(
             hass=hass,
             logger=LOGGER,
             name=f"{DOMAIN} ({config_entry.title})",
-            update_interval=DEFAULT_SCAN_INTERVAL,
+            update_interval=resolve_scan_interval(config_entry.options),
             config_entry=config_entry,
         )
         self.client = client
@@ -890,10 +940,11 @@ class BrandweerroosterDataUpdateCoordinator(
             or incident.longitude is None
             or incident.formatted_address is None
         )
+        needs_tts = incident.message_to_speech_url is None
         needs_responses = require_responses and not _has_incident_responses(
             raw_incident
         )
-        if not needs_location and not needs_responses:
+        if not needs_location and not needs_tts and not needs_responses:
             return raw_incident, incident, False
 
         try:
@@ -1128,6 +1179,40 @@ class BrandweerroosterDataUpdateCoordinator(
             )
 
         return result
+
+    async def async_get_incident_tts_url(
+        self,
+        incident_id: int | None = None,
+    ) -> str:
+        """Resolve the TTS audio URL for the latest or specified incident."""
+        latest = self.data.latest_incident if self.data is not None else None
+        if incident_id is None:
+            if latest is None or latest.message_to_speech_url is None:
+                msg = "No text-to-speech URL is available for the latest incident"
+                raise ServiceValidationError(msg)
+            return latest.message_to_speech_url
+
+        if (
+            latest is not None
+            and latest.incident_id == incident_id
+            and latest.message_to_speech_url is not None
+        ):
+            return latest.message_to_speech_url
+
+        try:
+            raw_incident = await self.client.async_get_incident(incident_id)
+        except BrandweerroosterApiClientError as exception:
+            self._raise_action_error(exception, "fetching incident TTS audio")
+
+        parsed = (
+            self._parse_incident_for_entry(raw_incident)
+            if isinstance(raw_incident, dict)
+            else None
+        )
+        if parsed is None or parsed.message_to_speech_url is None:
+            msg = f"No text-to-speech URL is available for incident {incident_id}"
+            raise ServiceValidationError(msg)
+        return parsed.message_to_speech_url
 
     async def _async_fetch_tasks(self, group_id: int) -> list[dict[str, Any]]:
         """Fetch tasks (vehicles) for the station, failing softly if unavailable."""

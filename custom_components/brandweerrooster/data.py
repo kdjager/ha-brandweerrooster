@@ -77,6 +77,7 @@ class BrandweerroosterIncident:
     radio_channels: list[str] = field(default_factory=list)
     message_to_speech_url: str | None = None
     alert_tone_url: str | None = None
+    tts_repeat_count: int | None = None
     can_respond_until: str | None = None
     external_id: str | None = None
     backup_alert: bool | None = None

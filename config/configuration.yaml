@@ -1,5 +1,6 @@
 # https://www.home-assistant.io/integrations/default_config/
 default_config:
+automation: !include automations.yaml
 
 # https://www.home-assistant.io/integrations/homeassistant/
 homeassistant:
@@ -10,3 +11,14 @@ logger:
   default: info
   logs:
     custom_components.brandweerrooster: debug
+
+media_player:
+  - platform: universal
+    name: Test Speaker
+    unique_id: test_speaker
+    commands:
+      play_media:
+        action: persistent_notification.create
+        data:
+          title: "Test Speaker — play_media"
+          message: "Type: {{ media_content_type }}\nURL: {{ media_content_id }}"

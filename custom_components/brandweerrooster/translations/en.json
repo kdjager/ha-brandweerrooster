@@ -56,10 +56,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Alert settings",
-        "description": "Choose which alerts from this station should trigger Home Assistant updates and events.",
+        "title": "Brandweerrooster options",
+        "description": "Configure alert filtering and how often Brandweerrooster data is refreshed.",
         "data": {
-          "alert_filter": "Alerts to receive"
+          "alert_filter": "Alerts to receive",
+          "scan_interval": "Polling interval"
+        },
+        "data_description": {
+          "scan_interval": "How often availability, tasks, and incidents are refreshed via the API (1–60 minutes). Real-time WebSocket alerts are unaffected."
         }
       }
     }
@@ -191,6 +195,28 @@
         "channel": {
           "name": "Channel",
           "description": "Origin channel recorded for the incident response."
+        }
+      }
+    },
+    "play_incident_tts": {
+      "name": "Play incident TTS",
+      "description": "Play the Brandweerrooster text-to-speech audio for the latest or specified incident on one or more media players.",
+      "fields": {
+        "entity_id": {
+          "name": "Media player",
+          "description": "Target media player entity or entities to play the incident audio on."
+        },
+        "config_entry_id": {
+          "name": "Station",
+          "description": "Brandweerrooster station entry (optional when only one station or incident ID matches)."
+        },
+        "incident_id": {
+          "name": "Incident ID",
+          "description": "Target incident ID (defaults to the latest incident)."
+        },
+        "announce": {
+          "name": "Announce",
+          "description": "Play as a spoken announcement overlay when supported by the media player."
         }
       }
     }

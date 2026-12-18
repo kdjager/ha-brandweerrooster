@@ -11,7 +11,10 @@ LOGGER: Logger = getLogger(__package__)
 DOMAIN = "brandweerrooster"
 ATTRIBUTION = "Data provided by Brandweerrooster"
 
-DEFAULT_SCAN_INTERVAL = timedelta(minutes=5)
+DEFAULT_SCAN_INTERVAL_MINUTES = 5
+MIN_SCAN_INTERVAL_MINUTES = 1
+MAX_SCAN_INTERVAL_MINUTES = 60
+DEFAULT_SCAN_INTERVAL = timedelta(minutes=DEFAULT_SCAN_INTERVAL_MINUTES)
 
 AVAILABILITY_AVAILABLE = "available"
 AVAILABILITY_UNAVAILABLE = "unavailable"
@@ -89,3 +92,8 @@ ALERTED_RESPONSE_STATUSES = frozenset(
 
 CONF_TASK_IDS = "task_ids"
 TRIGGER_TYPE_INCIDENT_ALERT = "incident_alert"
+
+SERVICE_PLAY_INCIDENT_TTS = "play_incident_tts"
+ATTR_ANNOUNCE = "announce"
+MEDIA_ITEM_TTS = "tts"
+MEDIA_ITEM_ALERT_TONE = "alert_tone"

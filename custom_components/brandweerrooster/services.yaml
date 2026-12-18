@@ -94,3 +94,28 @@ respond_to_incident:
             - "pager"
             - "other"
             - "unknown"
+
+play_incident_tts:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: media_player
+          multiple: true
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: brandweerrooster
+    incident_id:
+      required: false
+      selector:
+        number:
+          min: 1
+          mode: box
+    announce:
+      required: false
+      default: true
+      selector:
+        boolean:

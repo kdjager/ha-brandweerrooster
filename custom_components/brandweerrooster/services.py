@@ -8,11 +8,22 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
+from homeassistant.components.media_player import (
+    ATTR_MEDIA_ANNOUNCE,
+    ATTR_MEDIA_CONTENT_ID,
+    ATTR_MEDIA_CONTENT_TYPE,
+    SERVICE_PLAY_MEDIA,
+)
+from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+)
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .const import (
+    ATTR_ANNOUNCE,
     ATTR_AVAILABILITY_CODE_ID,
     ATTR_AVAILABLE,
     ATTR_CHANNEL,
@@ -31,9 +42,11 @@ from .const import (
     RESPONSE_STATUS_ACKNOWLEDGED,
     RESPONSE_STATUS_REJECTED,
     SCHEDULE_CHANNELS,
+    SERVICE_PLAY_INCIDENT_TTS,
     SERVICE_RESPOND_TO_INCIDENT,
     SERVICE_SET_AVAILABILITY,
 )
+from .coordinator import infer_audio_mime_type
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant, ServiceCall
@@ -94,6 +107,15 @@ SERVICE_RESPOND_TO_INCIDENT_SCHEMA = vol.Schema(
             ATTR_CHANNEL,
             default=DEFAULT_INCIDENT_RESPONSE_CHANNEL,
         ): vol.In(INCIDENT_RESPONSE_CHANNELS),
+    }
+)
+
+SERVICE_PLAY_INCIDENT_TTS_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_ENTITY_ID): cv.entity_ids,
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Optional(ATTR_INCIDENT_ID): cv.positive_int,
+        vol.Optional(ATTR_ANNOUNCE, default=True): cv.boolean,
     }
 )
 
@@ -210,4 +232,35 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             SERVICE_RESPOND_TO_INCIDENT,
             _handle_respond_to_incident,
             schema=SERVICE_RESPOND_TO_INCIDENT_SCHEMA,
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_PLAY_INCIDENT_TTS):
+
+        async def _handle_play_incident_tts(call: ServiceCall) -> None:
+            incident_id: int | None = call.data.get(ATTR_INCIDENT_ID)
+            entry = _resolve_incident_target_entry(
+                hass,
+                call.data.get(ATTR_CONFIG_ENTRY_ID),
+                incident_id,
+            )
+            tts_url = await entry.runtime_data.coordinator.async_get_incident_tts_url(
+                incident_id=incident_id,
+            )
+            await hass.services.async_call(
+                MEDIA_PLAYER_DOMAIN,
+                SERVICE_PLAY_MEDIA,
+                {
+                    ATTR_ENTITY_ID: call.data[ATTR_ENTITY_ID],
+                    ATTR_MEDIA_CONTENT_ID: tts_url,
+                    ATTR_MEDIA_CONTENT_TYPE: infer_audio_mime_type(tts_url),
+                    ATTR_MEDIA_ANNOUNCE: call.data[ATTR_ANNOUNCE],
+                },
+                blocking=True,
+            )
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_PLAY_INCIDENT_TTS,
+            _handle_play_incident_tts,
+            schema=SERVICE_PLAY_INCIDENT_TTS_SCHEMA,
         )

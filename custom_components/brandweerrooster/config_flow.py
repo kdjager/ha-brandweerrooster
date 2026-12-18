@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 from homeassistant import config_entries
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_PASSWORD, CONF_SCAN_INTERVAL, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -29,8 +29,11 @@ from .const import (
     CONF_STATION_NAME,
     CONF_USER_ID,
     DEFAULT_ALERT_FILTER,
+    DEFAULT_SCAN_INTERVAL_MINUTES,
     DOMAIN,
     LOGGER,
+    MAX_SCAN_INTERVAL_MINUTES,
+    MIN_SCAN_INTERVAL_MINUTES,
 )
 
 if TYPE_CHECKING:
@@ -495,6 +498,20 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         return user_data, groups
 
 
+def _resolve_scan_interval_minutes(raw_value: Any) -> int:
+    """Parse and clamp a stored scan interval option into whole minutes."""
+    if raw_value is None or isinstance(raw_value, bool):
+        return DEFAULT_SCAN_INTERVAL_MINUTES
+    try:
+        minutes = int(raw_value)
+    except TypeError, ValueError:
+        return DEFAULT_SCAN_INTERVAL_MINUTES
+    return max(
+        MIN_SCAN_INTERVAL_MINUTES,
+        min(MAX_SCAN_INTERVAL_MINUTES, minutes),
+    )
+
+
 class BrandweerroosterOptionsFlowHandler(config_entries.OptionsFlowWithReload):
     """Handle Brandweerrooster options."""
 
@@ -502,15 +519,27 @@ class BrandweerroosterOptionsFlowHandler(config_entries.OptionsFlowWithReload):
         self,
         user_input: dict[str, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
-        """Manage the Brandweerrooster alert filter options."""
+        """Manage the Brandweerrooster options."""
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            normalized_input = {
+                **user_input,
+                CONF_SCAN_INTERVAL: _resolve_scan_interval_minutes(
+                    user_input.get(CONF_SCAN_INTERVAL)
+                ),
+            }
+            return self.async_create_entry(data=normalized_input)
 
         current_filter = self.config_entry.options.get(
             CONF_ALERT_FILTER, DEFAULT_ALERT_FILTER
         )
         if current_filter not in ALERT_FILTER_OPTIONS:
             current_filter = DEFAULT_ALERT_FILTER
+
+        current_scan_interval = _resolve_scan_interval_minutes(
+            self.config_entry.options.get(
+                CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_MINUTES
+            )
+        )
 
         schema = vol.Schema(
             {
@@ -522,6 +551,18 @@ class BrandweerroosterOptionsFlowHandler(config_entries.OptionsFlowWithReload):
                         options=list(ALERT_FILTER_OPTIONS),
                         mode=selector.SelectSelectorMode.LIST,
                         translation_key="alert_filter",
+                    ),
+                ),
+                vol.Required(
+                    CONF_SCAN_INTERVAL,
+                    default=current_scan_interval,
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=MIN_SCAN_INTERVAL_MINUTES,
+                        max=MAX_SCAN_INTERVAL_MINUTES,
+                        step=1,
+                        unit_of_measurement="min",
+                        mode=selector.NumberSelectorMode.BOX,
                     ),
                 ),
             }

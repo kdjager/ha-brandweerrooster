@@ -10,7 +10,13 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, STATE_OFF, STATE_ON
+from homeassistant.const import (
+    CONF_PASSWORD,
+    CONF_SCAN_INTERVAL,
+    CONF_USERNAME,
+    STATE_OFF,
+    STATE_ON,
+)
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -29,6 +35,7 @@ from custom_components.brandweerrooster.const import (
 from custom_components.brandweerrooster.coordinator import (
     parse_incident,
     resolve_latest_incident,
+    resolve_scan_interval,
 )
 
 from .conftest import (
@@ -224,7 +231,7 @@ def test_parse_incident_extracts_user_alerted_status() -> None:
 async def test_options_flow_updates_alert_filter_and_reloads(
     hass: HomeAssistant,
 ) -> None:
-    """Users can toggle alert_filter via options flow and entry reloads cleanly."""
+    """Users can update options via options flow and entry reloads cleanly."""
     entry = _create_mock_entry()
     entry.add_to_hass(hass)
 
@@ -245,34 +252,61 @@ async def test_options_flow_updates_alert_filter_and_reloads(
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.LOADED
         assert entry.runtime_data.coordinator.alert_filter == ALERT_FILTER_ALL
+        assert entry.runtime_data.coordinator.update_interval == timedelta(minutes=5)
 
-        # Open options flow -> default should be all_station_alerts
+        # Open options flow -> defaults are all_station_alerts and 5 minutes
         result = await hass.config_entries.options.async_init(entry.entry_id)
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == "init"
 
         result2 = await hass.config_entries.options.async_configure(
             result["flow_id"],
-            user_input={CONF_ALERT_FILTER: ALERT_FILTER_ALERTED_ONLY},
+            user_input={
+                CONF_ALERT_FILTER: ALERT_FILTER_ALERTED_ONLY,
+                CONF_SCAN_INTERVAL: 15.0,
+            },
         )
         await hass.async_block_till_done()
 
         assert result2["type"] is FlowResultType.CREATE_ENTRY
-        assert entry.options == {CONF_ALERT_FILTER: ALERT_FILTER_ALERTED_ONLY}
+        assert entry.options == {
+            CONF_ALERT_FILTER: ALERT_FILTER_ALERTED_ONLY,
+            CONF_SCAN_INTERVAL: 15,
+        }
         assert entry.state is ConfigEntryState.LOADED
         assert entry.runtime_data.coordinator.alert_filter == ALERT_FILTER_ALERTED_ONLY
+        assert entry.runtime_data.coordinator.update_interval == timedelta(minutes=15)
 
-        # Re-open options flow and switch back to all_station_alerts
+        # Re-open options flow and switch back to defaults
         result3 = await hass.config_entries.options.async_init(entry.entry_id)
         assert result3["type"] is FlowResultType.FORM
         result4 = await hass.config_entries.options.async_configure(
             result3["flow_id"],
-            user_input={CONF_ALERT_FILTER: ALERT_FILTER_ALL},
+            user_input={
+                CONF_ALERT_FILTER: ALERT_FILTER_ALL,
+                CONF_SCAN_INTERVAL: 5,
+            },
         )
         await hass.async_block_till_done()
         assert result4["type"] is FlowResultType.CREATE_ENTRY
-        assert entry.options == {CONF_ALERT_FILTER: ALERT_FILTER_ALL}
+        assert entry.options == {
+            CONF_ALERT_FILTER: ALERT_FILTER_ALL,
+            CONF_SCAN_INTERVAL: 5,
+        }
         assert entry.runtime_data.coordinator.alert_filter == ALERT_FILTER_ALL
+        assert entry.runtime_data.coordinator.update_interval == timedelta(minutes=5)
+
+
+def test_resolve_scan_interval_bounds_and_defaults() -> None:
+    """resolve_scan_interval validates, clamps (1-60m), and defaults safely."""
+    assert resolve_scan_interval({}) == timedelta(minutes=5)
+    assert resolve_scan_interval({CONF_SCAN_INTERVAL: 10}) == timedelta(minutes=10)
+    assert resolve_scan_interval({CONF_SCAN_INTERVAL: 12.0}) == timedelta(minutes=12)
+    assert resolve_scan_interval({CONF_SCAN_INTERVAL: 0}) == timedelta(minutes=1)
+    assert resolve_scan_interval({CONF_SCAN_INTERVAL: 120}) == timedelta(minutes=60)
+    assert resolve_scan_interval({CONF_SCAN_INTERVAL: "bad"}) == timedelta(minutes=5)
+    assert resolve_scan_interval({CONF_SCAN_INTERVAL: None}) == timedelta(minutes=5)
+    assert resolve_scan_interval({CONF_SCAN_INTERVAL: True}) == timedelta(minutes=5)
 
 
 # ---------------------------------------------------------------------------
