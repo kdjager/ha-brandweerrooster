@@ -7,6 +7,9 @@ const CARD_TAG = "brandweerrooster-card";
 const EDITOR_TAG = "brandweerrooster-card-editor";
 const ALERT_CARD_TAG = "brandweerrooster-alert-card";
 const ALERT_EDITOR_TAG = "brandweerrooster-alert-card-editor";
+const MAP_CARD_TAG = "brandweerrooster-map-card";
+const MAP_EDITOR_TAG = "brandweerrooster-map-card-editor";
+const OSRM_ROUTE_BASE = "https://router.project-osrm.org/route/v1/driving";
 
 const STRINGS = {
   en: {
@@ -51,6 +54,17 @@ const STRINGS = {
     standbyHintAlwaysVisible:
       "Buttons activate automatically when an alarm is triggered.",
     editorHideWhenInactive: "Hide card when no alert is active",
+    mapCardDefaultTitle: "Incident map",
+    noLocationData: "No station or incident coordinates available yet.",
+    stationMarker: "Fire station",
+    incidentMarker: "Incident",
+    routeFastest: "Fastest route",
+    routeDirect: "Direct line",
+    minutesShort: "min",
+    openDirections: "Directions in Maps",
+    editorShowRoute: "Show fastest driving route",
+    editorActiveAlertOnly: "Only show incident marker during active alert",
+    editorMapHeight: "Map height (px)",
   },
   nl: {
     defaultTitle: "Brandweerrooster",
@@ -95,6 +109,17 @@ const STRINGS = {
     standbyHintAlwaysVisible:
       "Knoppen worden automatisch actief zodra er een melding binnenkomt.",
     editorHideWhenInactive: "Kaart verbergen als er geen actieve melding is",
+    mapCardDefaultTitle: "Meldingskaart",
+    noLocationData: "Nog geen kazerne- of meldingscoördinaten beschikbaar.",
+    stationMarker: "Kazerne",
+    incidentMarker: "Melding",
+    routeFastest: "Snelste route",
+    routeDirect: "Hemelsbreed",
+    minutesShort: "min",
+    openDirections: "Route in Maps",
+    editorShowRoute: "Snelste autoroute tonen",
+    editorActiveAlertOnly: "Meldingsmarker alleen tonen bij actieve melding",
+    editorMapHeight: "Kaarthoogte (px)",
   },
 };
 
@@ -216,6 +241,7 @@ function discoverStations(hass) {
         availabilityEntityId: null,
         latestIncidentEntityId: null,
         activeAlertEntityId: null,
+        stationLocationEntityId: null,
       };
       byDevice.set(reg.device_id, station);
     }
@@ -235,6 +261,13 @@ function discoverStations(hass) {
         entityId.endsWith("_laatste_melding"))
     ) {
       station.latestIncidentEntityId = entityId;
+    } else if (
+      entityId.startsWith("sensor.") &&
+      (key === "station_location" ||
+        entityId.endsWith("_station_location") ||
+        entityId.endsWith("_kazernelocatie"))
+    ) {
+      station.stationLocationEntityId = entityId;
     } else if (
       entityId.startsWith("binary_sensor.") &&
       (key === "active_alert" ||
@@ -1914,6 +1947,994 @@ class BrandweerroosterAlertCardEditor extends HTMLElement {
   }
 }
 
+let haMapLoaderPromise = null;
+
+function ensureHaMapLoaded() {
+  if (customElements.get("ha-map")) {
+    return Promise.resolve();
+  }
+  if (!haMapLoaderPromise) {
+    haMapLoaderPromise = (async () => {
+      if (typeof window.loadCardHelpers === "function") {
+        const helpers = await window.loadCardHelpers();
+        if (helpers && typeof helpers.createCardElement === "function") {
+          helpers.createCardElement({ type: "map", entities: [] });
+        }
+      }
+      await customElements.whenDefined("ha-map");
+    })().catch((err) => {
+      haMapLoaderPromise = null;
+      throw err;
+    });
+  }
+  return haMapLoaderPromise;
+}
+
+function getFiniteCoords(stateObj) {
+  const lat = Number(stateObj?.attributes?.latitude);
+  const lon = Number(stateObj?.attributes?.longitude);
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    lat < -90 ||
+    lat > 90 ||
+    lon < -180 ||
+    lon > 180
+  ) {
+    return null;
+  }
+  return { lat, lon };
+}
+
+function buildDirectionsUrl(stationCoords, incidentCoords, fallbackMapsUrl) {
+  if (stationCoords && incidentCoords) {
+    return (
+      "https://www.google.com/maps/dir/?api=1" +
+      `&origin=${stationCoords.lat},${stationCoords.lon}` +
+      `&destination=${incidentCoords.lat},${incidentCoords.lon}` +
+      "&travelmode=driving"
+    );
+  }
+  return isSafeHttpsUrl(fallbackMapsUrl) ? fallbackMapsUrl : null;
+}
+
+function downsampleCoordinates(latLonPoints, maxPoints = 80) {
+  if (latLonPoints.length <= maxPoints) {
+    return latLonPoints;
+  }
+  const sampled = [latLonPoints[0]];
+  const step = (latLonPoints.length - 1) / (maxPoints - 1);
+  for (let i = 1; i < maxPoints - 1; i += 1) {
+    sampled.push(latLonPoints[Math.round(i * step)]);
+  }
+  sampled.push(latLonPoints[latLonPoints.length - 1]);
+  return sampled;
+}
+
+function clampMapHeight(rawHeight) {
+  const num = Number(rawHeight);
+  if (!Number.isFinite(num) || num <= 0) {
+    return 320;
+  }
+  return Math.max(180, Math.min(800, Math.round(num)));
+}
+
+const MAP_CARD_STYLES = `
+  :host {
+    display: block;
+  }
+  ha-card {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .hidden {
+    display: none !important;
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .title-wrap {
+    min-width: 0;
+  }
+  .title {
+    margin: 0;
+    font-size: 1.08rem;
+    font-weight: 600;
+    color: var(--primary-text-color);
+    line-height: 1.3;
+  }
+  .subtitle {
+    margin-top: 2px;
+    font-size: 0.84rem;
+    color: var(--secondary-text-color);
+  }
+  .pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+  }
+  .pill-alert {
+    background: var(--error-color, #db4437);
+    color: #fff;
+    text-transform: uppercase;
+  }
+  .pill-route {
+    background: color-mix(in srgb, var(--primary-color) 16%, transparent);
+    color: var(--primary-color);
+  }
+  .empty-state {
+    padding: 12px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent);
+    color: var(--primary-text-color);
+    font-size: 0.88rem;
+  }
+  .map-wrap {
+    position: relative;
+    width: 100%;
+    height: 320px;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+  }
+  .map-wrap ha-map {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 0.84rem;
+    color: var(--secondary-text-color);
+  }
+  .directions-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--primary-color);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .directions-link:hover {
+    text-decoration: underline;
+  }
+`;
+
+class BrandweerroosterMapCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {
+      show_route: true,
+      active_alert_only: false,
+      show_map_link: true,
+      height: 320,
+    };
+    this._hass = null;
+    this._domReady = false;
+    this._mapElement = null;
+    this._mapLoaded = false;
+    this._lastRouteKey = "";
+    this._routeCache = new Map();
+    this._activeRouteKey = "";
+    this._routeHandle = null;
+    this._routeEngine = null;
+    this._stationMarkerHandle = null;
+    this._incidentMarkerHandle = null;
+    this._pendingStationMarker = null;
+    this._pendingIncidentMarker = null;
+    this._lastStationMarkerSig = "";
+    this._lastIncidentMarkerSig = "";
+    this._routeSyncTimer = null;
+    this._pendingRoutePoints = null;
+    this._pendingFitPoints = null;
+    this._lastFitSig = "";
+    this._refs = {};
+  }
+
+  connectedCallback() {
+    if (this._domReady && this._hass) {
+      this._render();
+    }
+  }
+
+  _clearCustomMarkers() {
+    for (const key of ["_stationMarkerHandle", "_incidentMarkerHandle"]) {
+      if (this[key]) {
+        try {
+          this[key].remove();
+        } catch {
+          // Ignore cleanup errors if the map engine was already torn down.
+        }
+        this[key] = null;
+      }
+    }
+    this._lastStationMarkerSig = "";
+    this._lastIncidentMarkerSig = "";
+  }
+
+  disconnectedCallback() {
+    if (this._routeSyncTimer) {
+      clearTimeout(this._routeSyncTimer);
+      this._routeSyncTimer = null;
+    }
+    if (this._routeHandle) {
+      try {
+        this._routeHandle.remove();
+      } catch {
+        // Ignore cleanup errors if the map engine was already torn down.
+      }
+      this._routeHandle = null;
+    }
+    this._clearCustomMarkers();
+    this._routeEngine = null;
+    this._lastFitSig = "";
+  }
+
+  static getConfigElement() {
+    return document.createElement(MAP_EDITOR_TAG);
+  }
+
+  static getStubConfig(hass) {
+    const stations = discoverStations(hass);
+    return {
+      ...(stations.length > 0 ? { device_id: stations[0].deviceId } : {}),
+      show_route: true,
+      active_alert_only: false,
+      show_map_link: true,
+      height: 320,
+    };
+  }
+
+  setConfig(config) {
+    this._config = {
+      show_route: true,
+      active_alert_only: false,
+      show_map_link: true,
+      height: 320,
+      ...(config || {}),
+    };
+    this._lastRouteKey = "";
+    this._lastFitSig = "";
+    this._lastStationMarkerSig = "";
+    this._lastIncidentMarkerSig = "";
+    if (this._domReady) {
+      this._render();
+    }
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._ensureDom();
+    this._render();
+  }
+
+  getCardSize() {
+    return 6;
+  }
+
+  getGridOptions() {
+    return {
+      columns: 12,
+      min_columns: 6,
+      rows: 5,
+      min_rows: 4,
+    };
+  }
+
+  _ensureDom() {
+    if (this._domReady) {
+      return;
+    }
+    this._domReady = true;
+
+    const style = document.createElement("style");
+    style.textContent = MAP_CARD_STYLES;
+
+    const card = document.createElement("ha-card");
+    card.innerHTML = `
+      <div class="header">
+        <div class="title-wrap">
+          <h2 class="title" data-ref="title"></h2>
+          <div class="subtitle hidden" data-ref="subtitle"></div>
+        </div>
+        <div class="pills">
+          <span class="pill pill-alert hidden" data-ref="alertPill"></span>
+          <span class="pill pill-route hidden" data-ref="routePill"></span>
+        </div>
+      </div>
+
+      <div class="empty-state hidden" data-ref="emptyState"></div>
+      <div class="map-wrap hidden" data-ref="mapWrap"></div>
+
+      <div class="footer hidden" data-ref="footer">
+        <span data-ref="addressText"></span>
+        <a class="directions-link hidden" target="_blank" rel="noopener noreferrer" data-ref="directionsLink"></a>
+      </div>
+    `;
+
+    this.shadowRoot.append(style, card);
+    for (const el of card.querySelectorAll("[data-ref]")) {
+      this._refs[el.dataset.ref] = el;
+    }
+
+    ensureHaMapLoaded()
+      .then(() => {
+        if (!this.isConnected && !this._domReady) {
+          return;
+        }
+        const mapEl = document.createElement("ha-map");
+        mapEl.autoFit = false;
+        mapEl.zoom = 17;
+        mapEl.fitPadding = { top: 56, right: 56, bottom: 68, left: 56 };
+        mapEl.scaleRuler = true;
+        mapEl.clusterMarkers = false;
+        mapEl.themeMode = "auto";
+        mapEl.clickable = true;
+        mapEl.entities = [];
+        if (this._hass) {
+          mapEl.hass = this._hass;
+        }
+        this._mapElement = mapEl;
+        this._mapLoaded = true;
+        this._refs.mapWrap.replaceChildren(mapEl);
+        this._lastStationMarkerSig = "";
+        this._lastIncidentMarkerSig = "";
+        this._lastRouteKey = "";
+        this._lastFitSig = "";
+        this._render();
+      })
+      .catch(() => {
+        this._mapLoaded = false;
+      });
+  }
+
+  _createMarkerWrapper(svgMarkup, label, entityId) {
+    const wrapper = document.createElement("div");
+    wrapper.style.cssText =
+      "position:relative;width:40px;height:40px;display:flex;align-items:center;" +
+      "justify-content:center;overflow:visible;user-select:none;" +
+      `cursor:${entityId ? "pointer" : "default"};`;
+
+    const iconWrap = document.createElement("span");
+    iconWrap.style.cssText =
+      "display:flex;align-items:center;justify-content:center;" +
+      "filter:drop-shadow(0 2px 4px rgba(0,0,0,0.4));";
+    iconWrap.innerHTML = svgMarkup;
+    wrapper.appendChild(iconWrap);
+
+    if (label) {
+      const pill = document.createElement("span");
+      pill.textContent = label;
+      pill.style.cssText =
+        "position:absolute;top:42px;left:50%;transform:translateX(-50%);" +
+        "white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis;" +
+        "padding:2px 7px;border-radius:999px;background:rgba(255,255,255,0.94);" +
+        "color:#1c1c1c;font-family:var(--paper-font-body1_-_font-family,Roboto,sans-serif);" +
+        "font-size:11px;font-weight:700;line-height:1.3;" +
+        "box-shadow:0 1px 4px rgba(0,0,0,0.32);border:1px solid rgba(0,0,0,0.14);" +
+        "pointer-events:none;";
+      wrapper.appendChild(pill);
+    }
+
+    if (entityId) {
+      wrapper.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.dispatchEvent(
+          new CustomEvent("hass-more-info", {
+            detail: { entityId },
+            bubbles: true,
+            composed: true,
+          })
+        );
+      });
+    }
+
+    return wrapper;
+  }
+
+  _createStationMarkerElement(label, entityId) {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">' +
+      '<rect x="2.5" y="2.5" width="35" height="35" rx="7" fill="#e53935" stroke="#ffffff" stroke-width="2.5"/>' +
+      '<rect x="9" y="9" width="5.5" height="4.5" rx="1" fill="#ffffff"/>' +
+      '<rect x="17.25" y="9" width="5.5" height="4.5" rx="1" fill="#ffffff"/>' +
+      '<rect x="25.5" y="9" width="5.5" height="4.5" rx="1" fill="#ffffff"/>' +
+      '<rect x="9" y="16" width="5.5" height="4.5" rx="1" fill="#ffffff"/>' +
+      '<rect x="17.25" y="16" width="5.5" height="4.5" rx="1" fill="#ffffff"/>' +
+      '<rect x="25.5" y="16" width="5.5" height="4.5" rx="1" fill="#ffffff"/>' +
+      '<path d="M14.5 35.5V27.5C14.5 24.46 16.96 22 20 22C23.04 22 25.5 24.46 25.5 27.5V35.5Z" fill="#ffffff"/>' +
+      "</svg>";
+    return this._createMarkerWrapper(svg, label, entityId);
+  }
+
+  _createIncidentMarkerElement(label, entityId) {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">' +
+      '<path d="M20 4.5L36.5 34.5H3.5Z" fill="#d32f2f" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>' +
+      '<rect x="18.2" y="14" width="3.6" height="10.5" rx="1.8" fill="#ffffff"/>' +
+      '<circle cx="20" cy="28.7" r="2.2" fill="#ffffff"/>' +
+      "</svg>";
+    return this._createMarkerWrapper(svg, label, entityId);
+  }
+
+  _syncMapRouteAndBounds(attempt = 0) {
+    if (this._routeSyncTimer) {
+      clearTimeout(this._routeSyncTimer);
+      this._routeSyncTimer = null;
+    }
+
+    const mapEl = this._mapElement;
+    if (!mapEl || !mapEl._loaded || !mapEl._engine) {
+      if (attempt < 30) {
+        this._routeSyncTimer = setTimeout(
+          () => this._syncMapRouteAndBounds(attempt + 1),
+          120
+        );
+      }
+      return;
+    }
+
+    const engine = mapEl._engine;
+    if (this._routeEngine !== engine) {
+      if (this._routeHandle) {
+        try {
+          this._routeHandle.remove();
+        } catch {
+          // Ignore stale engine cleanup errors.
+        }
+        this._routeHandle = null;
+      }
+      this._clearCustomMarkers();
+      this._routeEngine = engine;
+    }
+
+    // Never populate mapEl.paths because ha-map draws a dot marker at every vertex,
+    // and keep mapEl.entities empty so custom SVG station/incident markers control display.
+    mapEl.paths = [];
+    mapEl.entities = [];
+
+    if (
+      Array.isArray(this._pendingRoutePoints) &&
+      this._pendingRoutePoints.length >= 2 &&
+      typeof engine.addPath === "function"
+    ) {
+      const pathSpec = {
+        color: "#1e88e5",
+        segments: [{ points: this._pendingRoutePoints, opacity: 0.92 }],
+        markers: [],
+      };
+      if (this._routeHandle) {
+        this._routeHandle.update(pathSpec);
+      } else {
+        this._routeHandle = engine.addPath(pathSpec);
+      }
+    } else if (this._routeHandle) {
+      this._routeHandle.remove();
+      this._routeHandle = null;
+    }
+
+    if (typeof engine.addMarker === "function") {
+      const stationMarker = this._pendingStationMarker;
+      const stationSig = stationMarker ? JSON.stringify(stationMarker) : "";
+      if (stationSig !== this._lastStationMarkerSig) {
+        if (this._stationMarkerHandle) {
+          try {
+            this._stationMarkerHandle.remove();
+          } catch {
+            // Ignore cleanup errors on stale markers.
+          }
+          this._stationMarkerHandle = null;
+        }
+        this._lastStationMarkerSig = stationSig;
+        if (stationMarker) {
+          const el = this._createStationMarkerElement(
+            stationMarker.label,
+            stationMarker.entityId
+          );
+          this._stationMarkerHandle = engine.addMarker(
+            el,
+            [stationMarker.lat, stationMarker.lon],
+            {
+              size: [40, 40],
+              anchor: [20, 20],
+              title: stationMarker.label,
+              raised: true,
+              interactive: true,
+            }
+          );
+        }
+      }
+
+      const incidentMarker = this._pendingIncidentMarker;
+      const incidentSig = incidentMarker ? JSON.stringify(incidentMarker) : "";
+      if (incidentSig !== this._lastIncidentMarkerSig) {
+        if (this._incidentMarkerHandle) {
+          try {
+            this._incidentMarkerHandle.remove();
+          } catch {
+            // Ignore cleanup errors on stale markers.
+          }
+          this._incidentMarkerHandle = null;
+        }
+        this._lastIncidentMarkerSig = incidentSig;
+        if (incidentMarker) {
+          const el = this._createIncidentMarkerElement(
+            incidentMarker.label,
+            incidentMarker.entityId
+          );
+          this._incidentMarkerHandle = engine.addMarker(
+            el,
+            [incidentMarker.lat, incidentMarker.lon],
+            {
+              size: [40, 40],
+              anchor: [20, 24],
+              title: incidentMarker.label,
+              raised: true,
+              interactive: true,
+            }
+          );
+        }
+      }
+    }
+
+    if (
+      Array.isArray(this._pendingFitPoints) &&
+      this._pendingFitPoints.length > 0
+    ) {
+      const fitSig = JSON.stringify(this._pendingFitPoints);
+      if (fitSig !== this._lastFitSig) {
+        this._lastFitSig = fitSig;
+        const maxZoom = this._pendingFitPoints.length === 1 ? 15 : 17;
+        mapEl.fitBounds(this._pendingFitPoints, {
+          zoom: maxZoom,
+          pad: 0.15,
+          padding: { top: 56, right: 56, bottom: 68, left: 56 },
+        });
+      }
+    }
+  }
+
+  _buildFitPoints(stationCoords, incidentCoords, routePoints) {
+    const points = [];
+    if (stationCoords) {
+      points.push([stationCoords.lat, stationCoords.lon]);
+    }
+    if (incidentCoords) {
+      points.push([incidentCoords.lat, incidentCoords.lon]);
+    }
+    if (
+      stationCoords &&
+      incidentCoords &&
+      Array.isArray(routePoints) &&
+      routePoints.length >= 2
+    ) {
+      points.push(...routePoints);
+    }
+    return points.length > 0 ? points : null;
+  }
+
+  _applyRouteOverlay(stationCoords, incidentCoords, showRoute, t) {
+    const r = this._refs;
+    if (!showRoute || !stationCoords || !incidentCoords) {
+      this._lastRouteKey = "";
+      this._pendingRoutePoints = null;
+      this._pendingFitPoints = this._buildFitPoints(
+        stationCoords,
+        incidentCoords,
+        null
+      );
+      r.routePill.classList.add("hidden");
+      this._syncMapRouteAndBounds();
+      return;
+    }
+
+    const key = `${stationCoords.lat},${stationCoords.lon};${incidentCoords.lat},${incidentCoords.lon}`;
+    const cached = this._routeCache.get(key);
+
+    if (cached) {
+      this._lastRouteKey = key;
+      this._pendingRoutePoints = cached.points;
+      this._pendingFitPoints = this._buildFitPoints(
+        stationCoords,
+        incidentCoords,
+        cached.points
+      );
+      r.routePill.textContent = cached.pillText;
+      r.routePill.classList.remove("hidden");
+      this._syncMapRouteAndBounds();
+      return;
+    }
+
+    const directPoints = [
+      [stationCoords.lat, stationCoords.lon],
+      [incidentCoords.lat, incidentCoords.lon],
+    ];
+    this._lastRouteKey = key;
+    this._pendingRoutePoints = directPoints;
+    this._pendingFitPoints = this._buildFitPoints(
+      stationCoords,
+      incidentCoords,
+      directPoints
+    );
+    this._syncMapRouteAndBounds();
+
+    if (this._activeRouteKey === key) {
+      return;
+    }
+    this._activeRouteKey = key;
+    const url =
+      `${OSRM_ROUTE_BASE}/${stationCoords.lon},${stationCoords.lat};` +
+      `${incidentCoords.lon},${incidentCoords.lat}` +
+      "?overview=full&geometries=geojson";
+
+    fetch(url)
+      .then((resp) => {
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        return resp.json();
+      })
+      .then((payload) => {
+        const route = payload?.routes?.[0];
+        const coords = route?.geometry?.coordinates;
+        if (!Array.isArray(coords) || coords.length < 2) {
+          throw new Error("Missing route geometry");
+        }
+        const latLon = downsampleCoordinates(
+          coords.map(([lon, lat]) => [lat, lon]),
+          160
+        );
+        const km = (Number(route.distance) / 1000).toFixed(1);
+        const mins = Math.max(1, Math.round(Number(route.duration) / 60));
+        const pillText = `${km} ${t.kmAway} · ${mins} ${t.minutesShort}`;
+        this._routeCache.set(key, {
+          points: latLon,
+          pillText,
+        });
+        this._lastRouteKey = "";
+        this._render();
+      })
+      .catch(() => {
+        this._routeCache.set(key, {
+          points: directPoints,
+          pillText: t.routeDirect,
+        });
+        this._lastRouteKey = "";
+        this._render();
+      })
+      .finally(() => {
+        if (this._activeRouteKey === key) {
+          this._activeRouteKey = "";
+        }
+      });
+  }
+
+  _render() {
+    if (!this._domReady || !this._hass) {
+      return;
+    }
+
+    const t = getStrings(this._hass);
+    const station = resolveTargetStation(this._hass, this._config);
+    const r = this._refs;
+
+    r.title.textContent =
+      this._config.title || station?.name || t.mapCardDefaultTitle;
+
+    if (!station) {
+      this._pendingStationMarker = null;
+      this._pendingIncidentMarker = null;
+      this._pendingRoutePoints = null;
+      this._pendingFitPoints = null;
+      this._syncMapRouteAndBounds();
+      r.emptyState.textContent = t.noStation;
+      r.emptyState.classList.remove("hidden");
+      r.mapWrap.classList.add("hidden");
+      r.subtitle.classList.add("hidden");
+      r.alertPill.classList.add("hidden");
+      r.routePill.classList.add("hidden");
+      r.footer.classList.add("hidden");
+      return;
+    }
+
+    const stationState = station.stationLocationEntityId
+      ? this._hass.states[station.stationLocationEntityId]
+      : null;
+    const latestState = station.latestIncidentEntityId
+      ? this._hass.states[station.latestIncidentEntityId]
+      : null;
+    const activeState = station.activeAlertEntityId
+      ? this._hass.states[station.activeAlertEntityId]
+      : null;
+
+    const isAlertActive = activeState?.state === "on";
+    const activeOnly = Boolean(this._config.active_alert_only);
+    const incidentState = isAlertActive
+      ? activeState
+      : activeOnly
+        ? null
+        : latestState;
+
+    const stationCoords = getFiniteCoords(stationState);
+    const incidentCoords = getFiniteCoords(incidentState);
+    const incAttrs = incidentState?.attributes || {};
+
+    r.alertPill.textContent = t.activeAlert;
+    r.alertPill.classList.toggle("hidden", !isAlertActive);
+
+    const subtitleText = incidentState
+      ? incAttrs.body || incAttrs.description || ""
+      : "";
+    r.subtitle.textContent = subtitleText;
+    r.subtitle.classList.toggle("hidden", !subtitleText);
+
+    if (!stationCoords && !incidentCoords) {
+      this._pendingStationMarker = null;
+      this._pendingIncidentMarker = null;
+      this._pendingRoutePoints = null;
+      this._pendingFitPoints = null;
+      this._syncMapRouteAndBounds();
+      r.emptyState.textContent = t.noLocationData;
+      r.emptyState.classList.remove("hidden");
+      r.mapWrap.classList.add("hidden");
+      r.routePill.classList.add("hidden");
+      r.footer.classList.add("hidden");
+      return;
+    }
+
+    r.emptyState.classList.add("hidden");
+    r.mapWrap.classList.remove("hidden");
+    r.mapWrap.style.height = `${clampMapHeight(this._config.height)}px`;
+
+    this._pendingStationMarker = stationCoords
+      ? {
+          lat: stationCoords.lat,
+          lon: stationCoords.lon,
+          label: station.name || t.stationMarker,
+          entityId: station.stationLocationEntityId || null,
+        }
+      : null;
+    this._pendingIncidentMarker = incidentCoords
+      ? {
+          lat: incidentCoords.lat,
+          lon: incidentCoords.lon,
+          label: t.incidentMarker,
+          entityId: incidentState?.entity_id || null,
+        }
+      : null;
+
+    if (this._mapElement && this._mapLoaded) {
+      this._mapElement.hass = this._hass;
+      this._mapElement.entities = [];
+    }
+
+    const showRoute = this._config.show_route !== false;
+    this._applyRouteOverlay(stationCoords, incidentCoords, showRoute, t);
+
+    const addressText =
+      incAttrs.formatted_address || incAttrs.location || "";
+    const showMapLink = this._config.show_map_link !== false;
+    const directionsUrl = showMapLink
+      ? buildDirectionsUrl(stationCoords, incidentCoords, incAttrs.maps_url)
+      : null;
+
+    r.addressText.textContent = addressText;
+    r.addressText.classList.toggle("hidden", !addressText);
+    if (directionsUrl) {
+      r.directionsLink.href = directionsUrl;
+      r.directionsLink.textContent = t.openDirections;
+      r.directionsLink.classList.remove("hidden");
+    } else {
+      r.directionsLink.removeAttribute("href");
+      r.directionsLink.classList.add("hidden");
+    }
+    r.footer.classList.toggle("hidden", !addressText && !directionsUrl);
+  }
+}
+
+class BrandweerroosterMapCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._domReady = false;
+    this._refs = {};
+  }
+
+  setConfig(config) {
+    this._config = { ...(config || {}) };
+    this._ensureDom();
+    this._syncValues();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._ensureDom();
+    this._syncStations();
+    this._syncValues();
+  }
+
+  _ensureDom() {
+    if (this._domReady) {
+      return;
+    }
+    this._domReady = true;
+
+    const style = document.createElement("style");
+    style.textContent = EDITOR_STYLES;
+
+    const root = document.createElement("div");
+    root.className = "editor";
+    root.innerHTML = `
+      <div class="field">
+        <label data-ref="stationLabel"></label>
+        <select data-ref="stationSelect"></select>
+      </div>
+      <div class="field">
+        <label data-ref="titleLabel"></label>
+        <input type="text" data-ref="titleInput" />
+      </div>
+      <div class="field">
+        <label data-ref="heightLabel"></label>
+        <input type="number" min="180" max="800" step="20" data-ref="heightInput" />
+      </div>
+      <label class="toggle-row">
+        <input type="checkbox" data-ref="showRoute" />
+        <span data-ref="showRouteLabel"></span>
+      </label>
+      <label class="toggle-row">
+        <input type="checkbox" data-ref="activeAlertOnly" />
+        <span data-ref="activeAlertOnlyLabel"></span>
+      </label>
+      <label class="toggle-row">
+        <input type="checkbox" data-ref="showMapLink" />
+        <span data-ref="showMapLinkLabel"></span>
+      </label>
+    `;
+
+    this.shadowRoot.append(style, root);
+    for (const el of root.querySelectorAll("[data-ref]")) {
+      this._refs[el.dataset.ref] = el;
+    }
+
+    this._refs.stationSelect.addEventListener("change", () => {
+      const value = this._refs.stationSelect.value;
+      const next = { ...this._config };
+      delete next.entity;
+      if (value) {
+        next.device_id = value;
+      } else {
+        delete next.device_id;
+      }
+      this._emitConfig(next);
+    });
+
+    this._refs.titleInput.addEventListener("input", () => {
+      const next = { ...this._config };
+      const title = this._refs.titleInput.value.trim();
+      if (title) {
+        next.title = title;
+      } else {
+        delete next.title;
+      }
+      this._emitConfig(next);
+    });
+
+    this._refs.heightInput.addEventListener("change", () => {
+      this._emitConfig({
+        ...this._config,
+        height: clampMapHeight(this._refs.heightInput.value),
+      });
+    });
+
+    this._refs.showRoute.addEventListener("change", () => {
+      this._emitConfig({
+        ...this._config,
+        show_route: this._refs.showRoute.checked,
+      });
+    });
+
+    this._refs.activeAlertOnly.addEventListener("change", () => {
+      this._emitConfig({
+        ...this._config,
+        active_alert_only: this._refs.activeAlertOnly.checked,
+      });
+    });
+
+    this._refs.showMapLink.addEventListener("change", () => {
+      this._emitConfig({
+        ...this._config,
+        show_map_link: this._refs.showMapLink.checked,
+      });
+    });
+  }
+
+  _syncStations() {
+    if (!this._domReady) {
+      return;
+    }
+    const t = getStrings(this._hass);
+    const stations = discoverStations(this._hass);
+    const select = this._refs.stationSelect;
+    const desiredKeys = ["", ...stations.map((s) => s.deviceId)].join("|");
+
+    if (select.dataset.keys !== desiredKeys) {
+      select.dataset.keys = desiredKeys;
+      select.replaceChildren();
+
+      const autoOption = document.createElement("option");
+      autoOption.value = "";
+      autoOption.textContent = t.editorAutoStation;
+      select.appendChild(autoOption);
+
+      for (const station of stations) {
+        const option = document.createElement("option");
+        option.value = station.deviceId;
+        option.textContent = station.name;
+        select.appendChild(option);
+      }
+    }
+  }
+
+  _syncValues() {
+    if (!this._domReady) {
+      return;
+    }
+    const t = getStrings(this._hass);
+    const r = this._refs;
+
+    r.stationLabel.textContent = t.editorStation;
+    r.titleLabel.textContent = t.editorTitle;
+    r.heightLabel.textContent = t.editorMapHeight;
+    r.showRouteLabel.textContent = t.editorShowRoute;
+    r.activeAlertOnlyLabel.textContent = t.editorActiveAlertOnly;
+    r.showMapLinkLabel.textContent = t.editorShowMapLink;
+
+    r.stationSelect.value = this._config.device_id || "";
+    if (this.shadowRoot.activeElement !== r.titleInput) {
+      r.titleInput.value = this._config.title || "";
+    }
+    if (this.shadowRoot.activeElement !== r.heightInput) {
+      r.heightInput.value = String(clampMapHeight(this._config.height));
+    }
+    r.showRoute.checked = this._config.show_route !== false;
+    r.activeAlertOnly.checked = Boolean(this._config.active_alert_only);
+    r.showMapLink.checked = this._config.show_map_link !== false;
+  }
+
+  _emitConfig(config) {
+    this._config = config;
+    this.dispatchEvent(
+      new CustomEvent("config-changed", {
+        detail: { config },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+}
+
 if (!customElements.get(CARD_TAG)) {
   customElements.define(CARD_TAG, BrandweerroosterCard);
 }
@@ -1925,6 +2946,12 @@ if (!customElements.get(ALERT_CARD_TAG)) {
 }
 if (!customElements.get(ALERT_EDITOR_TAG)) {
   customElements.define(ALERT_EDITOR_TAG, BrandweerroosterAlertCardEditor);
+}
+if (!customElements.get(MAP_CARD_TAG)) {
+  customElements.define(MAP_CARD_TAG, BrandweerroosterMapCard);
+}
+if (!customElements.get(MAP_EDITOR_TAG)) {
+  customElements.define(MAP_EDITOR_TAG, BrandweerroosterMapCardEditor);
 }
 
 window.customCards = window.customCards || [];
@@ -1943,6 +2970,15 @@ if (!window.customCards.some((card) => card.type === ALERT_CARD_TAG)) {
     name: "Brandweerrooster Alert Response",
     description:
       "Attendance confirmation card that activates only when an alarm is triggered.",
+    preview: true,
+  });
+}
+if (!window.customCards.some((card) => card.type === MAP_CARD_TAG)) {
+  window.customCards.push({
+    type: MAP_CARD_TAG,
+    name: "Brandweerrooster Incident Map",
+    description:
+      "Standard Home Assistant map showing the fire station, incident location, and driving route.",
     preview: true,
   });
 }

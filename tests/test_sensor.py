@@ -74,6 +74,12 @@ def _configure_mock_client(mock_client_cls: MagicMock) -> MagicMock:
     client = mock_client_cls.return_value
     client.async_get_current_user = AsyncMock(return_value=SINGLE_STATION_USER)
     client.async_get_groups = AsyncMock(return_value=SAMPLE_GROUPS)
+    client.async_get_group = AsyncMock(
+        return_value={
+            **SAMPLE_GROUPS[0],
+            "coordinates": {"latitude": 52.3026675, "longitude": 5.0448121},
+        }
+    )
     client.async_get_membership_schedule = AsyncMock(
         return_value={"intervals": SAMPLE_SCHEDULE}
     )
@@ -119,10 +125,11 @@ async def test_sensors_setup_and_attributes(
             )
             if item.domain == "sensor"
         ]
-        assert len(entity_entries) == 2
+        assert len(entity_entries) == 3
         by_unique_id = {item.unique_id: item for item in entity_entries}
         avail_entry = by_unique_id[f"{entry.entry_id}_availability"]
         incident_entry = by_unique_id[f"{entry.entry_id}_latest_incident"]
+        station_loc_entry = by_unique_id[f"{entry.entry_id}_station_location"]
 
         device_entry = dr.async_get(hass).async_get_device_by_identifier(
             (DOMAIN, entry.entry_id),
@@ -149,6 +156,13 @@ async def test_sensors_setup_and_attributes(
         assert incident_state.attributes["incident_id"] == 9001
         assert incident_state.attributes["prio"] == "prio1"
         assert incident_state.attributes["city"] == "Weesp"
+
+        station_loc_state = hass.states.get(station_loc_entry.entity_id)
+        assert station_loc_state is not None
+        assert station_loc_state.state == "Kazerne Centrum"
+        assert station_loc_state.attributes["latitude"] == 52.3026675
+        assert station_loc_state.attributes["longitude"] == 5.0448121
+        assert station_loc_state.attributes["station_name"] == "Kazerne Centrum"
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

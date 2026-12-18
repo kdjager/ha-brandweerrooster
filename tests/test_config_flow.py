@@ -53,7 +53,7 @@ def _create_mock_entry(
     user_id: int = 42,
     membership_id: int = 1001,
     group_id: int = 10,
-    station_name: str = "0123 — Kazerne Centrum",
+    station_name: str = "Kazerne Centrum",
 ) -> MockConfigEntry:
     """Create a mock Brandweerrooster config entry."""
     return MockConfigEntry(
@@ -128,20 +128,19 @@ def test_is_active_membership_edge_cases() -> None:
 
 
 def test_format_station_label() -> None:
-    """Station label includes short_code unless already present in the name."""
+    """Station label uses only the station name, ignoring short_code."""
     assert _format_station_label(None, 7) == "Station 7"
     assert (
         _format_station_label({"name": "Kazerne Centrum", "short_code": "0123"}, 10)
-        == "0123 — Kazerne Centrum"
+        == "Kazerne Centrum"
     )
     assert (
-        _format_station_label(
-            {"name": "0123 Kazerne Centrum", "short_code": "0123"},
-            10,
-        )
-        == "0123 Kazerne Centrum"
+        _format_station_label({"name": "  Kazerne Zuid  ", "short_code": "0999"}, 11)
+        == "Kazerne Zuid"
     )
-    assert _format_station_label({"name": "Kazerne Zuid"}, 11) == "Kazerne Zuid"
+    assert (
+        _format_station_label({"name": "   ", "short_code": "0123"}, 12) == "Station 12"
+    )
 
 
 def test_build_station_options_prefers_direct_station_over_team() -> None:
@@ -157,7 +156,7 @@ def test_build_station_options_prefers_direct_station_over_team() -> None:
     assert options["20"] == {
         "membership_id": 2002,
         "group_id": 20,
-        "label": "0456 — Kazerne Noord",
+        "label": "Kazerne Noord",
     }
 
 
@@ -188,14 +187,14 @@ async def test_user_flow_single_station_creates_entry(
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "0123 — Kazerne Centrum"
+    assert result["title"] == "Kazerne Centrum"
     assert result["data"] == {
         CONF_USERNAME: "firefighter@brandweer.nl",
         CONF_PASSWORD: "secret-password",
         CONF_USER_ID: 42,
         CONF_MEMBERSHIP_ID: 1001,
         CONF_GROUP_ID: 10,
-        CONF_STATION_NAME: "0123 — Kazerne Centrum",
+        CONF_STATION_NAME: "Kazerne Centrum",
     }
     assert result["result"].unique_id == "42_10"
     assert mock_api_client.async_get_current_user.await_count == 1
@@ -230,14 +229,14 @@ async def test_user_flow_multiple_stations_shows_picker(
         {CONF_GROUP_ID: "20"},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "0456 — Kazerne Noord"
+    assert result["title"] == "Kazerne Noord"
     assert result["data"] == {
         CONF_USERNAME: "firefighter@brandweer.nl",
         CONF_PASSWORD: "secret-password",
         CONF_USER_ID: 42,
         CONF_MEMBERSHIP_ID: 1002,
         CONF_GROUP_ID: 20,
-        CONF_STATION_NAME: "0456 — Kazerne Noord",
+        CONF_STATION_NAME: "Kazerne Noord",
     }
     assert result["result"].unique_id == "42_20"
     assert mock_setup_entry.await_count == 1
@@ -380,9 +379,7 @@ async def test_reauth_flow_success(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
     assert result["description_placeholders"] is not None
-    assert (
-        result["description_placeholders"]["station_name"] == "0123 — Kazerne Centrum"
-    )
+    assert result["description_placeholders"]["station_name"] == "Kazerne Centrum"
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -552,7 +549,7 @@ async def test_reconfigure_flow_switch_station(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert entry.title == "0456 — Kazerne Noord"
+    assert entry.title == "Kazerne Noord"
     assert entry.unique_id == "42_20"
     assert entry.data[CONF_GROUP_ID] == 20
     assert entry.data[CONF_MEMBERSHIP_ID] == 1002
@@ -570,7 +567,7 @@ async def test_reconfigure_flow_aborts_when_target_station_already_configured(
     entry_b = _create_mock_entry(
         group_id=20,
         membership_id=1002,
-        station_name="0456 — Kazerne Noord",
+        station_name="Kazerne Noord",
     )
     entry_a.add_to_hass(hass)
     entry_b.add_to_hass(hass)

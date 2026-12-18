@@ -17,6 +17,8 @@ from urllib.parse import urlencode
 
 import aiohttp
 
+from .const import DEFAULT_SCHEDULE_LOOKAHEAD_DAYS
+
 BASE_URL = "https://www.brandweerrooster.nl/api/v2"
 OAUTH_TOKEN_URL = "https://www.brandweerrooster.nl/oauth/token"  # noqa: S105
 
@@ -226,6 +228,32 @@ class BrandweerroosterApiClient:
             endpoint="/groups",
         )
 
+    async def async_get_group(self, group_id: int) -> dict[str, Any]:
+        """Get full details (including coordinates) for one group/station."""
+        result: dict[str, Any] = await self._api_wrapper(
+            method="GET",
+            endpoint=f"/groups/{group_id}",
+        )
+        return result
+
+    @staticmethod
+    def _build_group_scoped_endpoint(
+        base_path: str,
+        group_id: int | None,
+        *,
+        in_hierarchy: bool,
+    ) -> str:
+        """Build an endpoint path optionally filtered by group_ids and hierarchy."""
+        if group_id is None:
+            return base_path
+        params = urlencode(
+            {
+                "group_ids": str(group_id),
+                "in_hierarchy": "true" if in_hierarchy else "false",
+            }
+        )
+        return f"{base_path}?{params}"
+
     async def async_get_tasks(
         self,
         group_id: int | None = None,
@@ -233,19 +261,45 @@ class BrandweerroosterApiClient:
         in_hierarchy: bool = True,
     ) -> list[dict[str, Any]]:
         """Get accessible tasks (vehicles/roles), optionally scoped to a station."""
-        if group_id is not None:
-            params = urlencode(
-                {
-                    "group_ids": str(group_id),
-                    "in_hierarchy": "true" if in_hierarchy else "false",
-                }
-            )
-            endpoint = f"/tasks?{params}"
-        else:
-            endpoint = "/tasks"
         return await self._api_wrapper(
             method="GET",
-            endpoint=endpoint,
+            endpoint=self._build_group_scoped_endpoint(
+                "/tasks",
+                group_id,
+                in_hierarchy=in_hierarchy,
+            ),
+        )
+
+    async def async_get_standby_duty_functions(
+        self,
+        group_id: int | None = None,
+        *,
+        in_hierarchy: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Get accessible standby duty functions, optionally scoped to a station."""
+        return await self._api_wrapper(
+            method="GET",
+            endpoint=self._build_group_scoped_endpoint(
+                "/standby_duty_functions",
+                group_id,
+                in_hierarchy=in_hierarchy,
+            ),
+        )
+
+    async def async_get_availability_codes(
+        self,
+        group_id: int | None = None,
+        *,
+        in_hierarchy: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Get accessible availability codes, optionally scoped to a station."""
+        return await self._api_wrapper(
+            method="GET",
+            endpoint=self._build_group_scoped_endpoint(
+                "/availability_codes",
+                group_id,
+                in_hierarchy=in_hierarchy,
+            ),
         )
 
     async def async_get_incident(self, incident_id: int) -> dict[str, Any]:
@@ -274,20 +328,32 @@ class BrandweerroosterApiClient:
         start_time: datetime | None = None,
         end_time: datetime | None = None,
     ) -> dict[str, Any] | list[dict[str, Any]]:
-        """Get combined schedule (availability) aligned to start of day."""
-        now = datetime.now().astimezone()
-        start = (start_time or now).replace(
+        """Get combined schedule (duties & availability) aligned to start of day."""
+        start_ref = (
+            start_time.astimezone()
+            if start_time is not None
+            else datetime.now().astimezone()
+        )
+        start = start_ref.replace(
             hour=0,
             minute=0,
             second=0,
             microsecond=0,
         )
-        end = (end_time or (start + timedelta(days=1))).replace(
-            hour=0,
-            minute=0,
-            second=0,
-            microsecond=0,
-        )
+        if end_time is None:
+            end = start + timedelta(days=DEFAULT_SCHEDULE_LOOKAHEAD_DAYS)
+        else:
+            end_ref = end_time.astimezone()
+            end = end_ref.replace(
+                hour=0,
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
+            if end < end_ref:
+                end += timedelta(days=1)
+        if end <= start:
+            end = start + timedelta(days=1)
 
         params = urlencode(
             {

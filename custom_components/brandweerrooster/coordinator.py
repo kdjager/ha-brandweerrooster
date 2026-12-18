@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import math
 import re
+import time
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -35,6 +36,7 @@ from .const import (
     ALERTED_RESPONSE_STATUSES,
     AVAILABILITY_AVAILABLE,
     AVAILABILITY_UNAVAILABLE,
+    CALENDAR_RANGE_CACHE_TTL_SECONDS,
     CONF_ALERT_FILTER,
     CONF_GROUP_ID,
     CONF_MEMBERSHIP_ID,
@@ -56,13 +58,15 @@ from .const import (
 )
 from .data import (
     BrandweerroosterAvailability,
+    BrandweerroosterAvailabilityCode,
     BrandweerroosterCoordinatorData,
+    BrandweerroosterDutyFunction,
     BrandweerroosterIncident,
     BrandweerroosterTask,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Awaitable, Callable, Collection, Mapping
 
     from homeassistant.core import HomeAssistant
 
@@ -542,6 +546,63 @@ def parse_tasks(
     return {task.task_id: task for task in sorted_tasks}
 
 
+def parse_duty_functions(
+    raw_functions: list[dict[str, Any]],
+) -> dict[int, BrandweerroosterDutyFunction]:
+    """Parse and sort standby duty functions from /standby_duty_functions."""
+    parsed_by_id: dict[int, BrandweerroosterDutyFunction] = {}
+    for item in raw_functions:
+        if not isinstance(item, dict):
+            continue
+        function_id = _parse_optional_int(item.get("id"))
+        if function_id is None or function_id in parsed_by_id:
+            continue
+        raw_active = item.get("active")
+        parsed_by_id[function_id] = BrandweerroosterDutyFunction(
+            function_id=function_id,
+            name=_optional_str(item.get("name")) or f"Function {function_id}",
+            short_code=_optional_str(item.get("short_code")),
+            active=raw_active if isinstance(raw_active, bool) else None,
+            display_order=_parse_optional_int(item.get("display_order")),
+        )
+
+    sorted_functions = sorted(
+        parsed_by_id.values(),
+        key=lambda fn: (
+            fn.display_order is None,
+            fn.display_order or 0,
+            fn.name.lower(),
+            fn.function_id,
+        ),
+    )
+    return {fn.function_id: fn for fn in sorted_functions}
+
+
+def parse_availability_codes(
+    raw_codes: list[dict[str, Any]],
+) -> dict[int, BrandweerroosterAvailabilityCode]:
+    """Parse availability codes from /availability_codes."""
+    parsed_by_id: dict[int, BrandweerroosterAvailabilityCode] = {}
+    for item in raw_codes:
+        if not isinstance(item, dict):
+            continue
+        code_id = _parse_optional_int(item.get("id"))
+        if code_id is None or code_id in parsed_by_id:
+            continue
+        raw_crewing = item.get("available_for_crewing")
+        parsed_by_id[code_id] = BrandweerroosterAvailabilityCode(
+            code_id=code_id,
+            name=_optional_str(item.get("name")) or f"Code {code_id}",
+            short_code=_optional_str(item.get("short_code")),
+            description=_optional_str(item.get("description")),
+            html_color=_optional_str(item.get("html_color")),
+            available_for_crewing=(
+                raw_crewing if isinstance(raw_crewing, bool) else None
+            ),
+        )
+    return parsed_by_id
+
+
 def parse_incident(
     raw: dict[str, Any],
     *,
@@ -742,6 +803,26 @@ def availability_state_attributes(
     return attributes
 
 
+def station_location_attributes(
+    data: BrandweerroosterCoordinatorData,
+) -> dict[str, Any]:
+    """Build Home Assistant entity state attributes for the station location."""
+    attributes: dict[str, Any] = {}
+    if data.station is not None:
+        station_name = _optional_str(data.station.get("name"))
+        if station_name is not None:
+            attributes["station_name"] = station_name
+        group_id = _parse_optional_int(data.station.get("id"))
+        if group_id is not None:
+            attributes["group_id"] = group_id
+
+    coords = _resolve_station_coordinates(data.station)
+    if coords is not None:
+        attributes["latitude"] = coords[0]
+        attributes["longitude"] = coords[1]
+    return attributes
+
+
 def ensure_local_datetime(value: datetime) -> datetime:
     """Attach HA local timezone if naive, otherwise convert to HA local timezone."""
     if value.tzinfo is None:
@@ -870,6 +951,12 @@ class BrandweerroosterDataUpdateCoordinator(
         self._seen_incident_ids: dict[int, None] = {}
         self.availability_from: datetime | None = None
         self.availability_to: datetime | None = None
+        self._schedule_range_cache: dict[
+            tuple[str, str], tuple[float, list[dict[str, Any]]]
+        ] = {}
+        self._schedule_range_inflight: dict[
+            tuple[str, str], asyncio.Task[list[dict[str, Any]]]
+        ] = {}
 
     def set_availability_from(self, value: datetime) -> None:
         """Store the selected start date/time for availability updates."""
@@ -1129,8 +1216,62 @@ class BrandweerroosterDataUpdateCoordinator(
         except BrandweerroosterApiClientError as exception:
             self._raise_action_error(exception, "updating availability")
 
+        self._schedule_range_cache.clear()
         await self.async_request_refresh()
         return result
+
+    async def async_get_schedule_for_range(
+        self,
+        start_date: datetime,
+        end_date: datetime,
+    ) -> list[dict[str, Any]]:
+        """Fetch membership schedule intervals for a date range with caching."""
+        start_local = ensure_local_datetime(start_date)
+        aligned_start = start_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_local = ensure_local_datetime(end_date)
+        aligned_end = end_local.replace(hour=0, minute=0, second=0, microsecond=0)
+        if aligned_end < end_local:
+            aligned_end += timedelta(days=1)
+        if aligned_end <= aligned_start:
+            aligned_end = aligned_start + timedelta(days=1)
+
+        cache_key = (aligned_start.isoformat(), aligned_end.isoformat())
+        cached = self._schedule_range_cache.get(cache_key)
+        if cached is not None:
+            cached_at, intervals = cached
+            if (time.monotonic() - cached_at) < CALENDAR_RANGE_CACHE_TTL_SECONDS:
+                return intervals
+
+        existing_task = self._schedule_range_inflight.get(cache_key)
+        if existing_task is not None:
+            return await asyncio.shield(existing_task)
+
+        membership_id = int(self.config_entry.data[CONF_MEMBERSHIP_ID])
+
+        async def _fetch_range() -> list[dict[str, Any]]:
+            try:
+                raw_schedule = await self.client.async_get_membership_schedule(
+                    membership_id,
+                    start_time=aligned_start,
+                    end_time=aligned_end,
+                )
+            except BrandweerroosterApiClientError as exception:
+                self._raise_action_error(exception, "fetching schedule")
+
+            intervals = _extract_list(
+                raw_schedule,
+                "intervals",
+                nested_key="combined_schedule",
+            )
+            self._schedule_range_cache[cache_key] = (time.monotonic(), intervals)
+            return intervals
+
+        task = asyncio.create_task(_fetch_range())
+        self._schedule_range_inflight[cache_key] = task
+        try:
+            return await task
+        finally:
+            self._schedule_range_inflight.pop(cache_key, None)
 
     async def async_respond_to_incident(
         self,
@@ -1214,21 +1355,79 @@ class BrandweerroosterDataUpdateCoordinator(
             raise ServiceValidationError(msg)
         return parsed.message_to_speech_url
 
-    async def _async_fetch_tasks(self, group_id: int) -> list[dict[str, Any]]:
-        """Fetch tasks (vehicles) for the station, failing softly if unavailable."""
+    async def _async_fetch_station_details(
+        self,
+        group_id: int,
+        station: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        """Fetch /groups/{id} when station coordinates are missing from /groups."""
+        if _resolve_station_coordinates(station) is not None:
+            return station
         try:
-            tasks_raw = await self.client.async_get_tasks(group_id=group_id)
+            detail = await self.client.async_get_group(group_id)
         except BrandweerroosterApiClientError as exception:
             LOGGER.debug(
-                "Could not fetch tasks for station %s: %s",
+                "Could not fetch station details for group %s: %s",
+                group_id,
+                exception,
+            )
+            return station
+        if not isinstance(detail, dict):
+            return station
+        return {**(station or {}), **detail}
+
+    async def _async_fetch_soft_list(
+        self,
+        fetcher: Callable[[], Awaitable[Any]],
+        key: str,
+        label: str,
+        group_id: int,
+    ) -> list[dict[str, Any]]:
+        """Fetch an auxiliary list endpoint, failing softly if unavailable."""
+        try:
+            raw = await fetcher()
+        except BrandweerroosterApiClientError as exception:
+            LOGGER.debug(
+                "Could not fetch %s for station %s: %s",
+                label,
                 group_id,
                 exception,
             )
             return []
-        return _extract_list(tasks_raw, "tasks")
+        return _extract_list(raw, key)
+
+    async def _async_fetch_tasks(self, group_id: int) -> list[dict[str, Any]]:
+        """Fetch tasks (vehicles) for the station, failing softly if unavailable."""
+        return await self._async_fetch_soft_list(
+            lambda: self.client.async_get_tasks(group_id=group_id),
+            "tasks",
+            "tasks",
+            group_id,
+        )
+
+    async def _async_fetch_duty_functions(self, group_id: int) -> list[dict[str, Any]]:
+        """Fetch standby duty functions for the station, failing softly on errors."""
+        return await self._async_fetch_soft_list(
+            lambda: self.client.async_get_standby_duty_functions(group_id=group_id),
+            "standby_duty_functions",
+            "standby duty functions",
+            group_id,
+        )
+
+    async def _async_fetch_availability_codes(
+        self, group_id: int
+    ) -> list[dict[str, Any]]:
+        """Fetch availability codes for the station, failing softly if unavailable."""
+        return await self._async_fetch_soft_list(
+            lambda: self.client.async_get_availability_codes(group_id=group_id),
+            "availability_codes",
+            "availability codes",
+            group_id,
+        )
 
     async def _async_update_data(self) -> BrandweerroosterCoordinatorData:
         """Update data via the Brandweerrooster API client."""
+        self._schedule_range_cache.clear()
         membership_id = int(self.config_entry.data[CONF_MEMBERSHIP_ID])
         user_id = _parse_optional_int(self.config_entry.data.get(CONF_USER_ID))
         group_id = int(self.config_entry.data[CONF_GROUP_ID])
@@ -1237,11 +1436,20 @@ class BrandweerroosterDataUpdateCoordinator(
             # Fetch current user first so OAuth2 token acquisition/refresh happens once
             # before concurrent endpoint requests run.
             user = await self.client.async_get_current_user()
-            groups_raw, schedule_raw, incidents_raw, raw_tasks = await asyncio.gather(
+            (
+                groups_raw,
+                schedule_raw,
+                incidents_raw,
+                raw_tasks,
+                raw_duty_functions,
+                raw_availability_codes,
+            ) = await asyncio.gather(
                 self.client.async_get_groups(),
                 self.client.async_get_membership_schedule(membership_id),
                 self.client.async_get_incidents(),
                 self._async_fetch_tasks(group_id),
+                self._async_fetch_duty_functions(group_id),
+                self._async_fetch_availability_codes(group_id),
             )
         except BrandweerroosterApiClientAuthenticationError as exception:
             raise ConfigEntryAuthFailed(exception) from exception
@@ -1263,6 +1471,7 @@ class BrandweerroosterDataUpdateCoordinator(
         now = dt_util.utcnow()
         alert_filter = self.alert_filter
         station = _find_station(groups, group_id)
+        station = await self._async_fetch_station_details(group_id, station)
         station_group_ids = resolve_station_group_ids(groups, group_id)
         tasks = parse_tasks(
             raw_tasks,
@@ -1327,4 +1536,6 @@ class BrandweerroosterDataUpdateCoordinator(
             latest_incident=latest_incident,
             station_group_ids=station_group_ids,
             tasks=tasks,
+            duty_functions=parse_duty_functions(raw_duty_functions),
+            availability_codes=parse_availability_codes(raw_availability_codes),
         )

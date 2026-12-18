@@ -116,6 +116,28 @@ def test_alert_card_definitions_present_in_bundle() -> None:
         assert token in content
 
 
+def test_map_card_definitions_present_in_bundle() -> None:
+    """The bundled ES module also defines the standard ha-map incident map card."""
+    content = CARD_FILE_PATH.read_text(encoding="utf-8")
+    for token in (
+        "brandweerrooster-map-card",
+        "brandweerrooster-map-card-editor",
+        "Brandweerrooster Incident Map",
+        "ha-map",
+        "loadCardHelpers",
+        "router.project-osrm.org",
+        "show_route",
+        "station_location",
+        "fitBounds",
+        "markers: []",
+        "addMarker",
+        "_createStationMarkerElement",
+        "_createIncidentMarkerElement",
+        "#1e88e5",
+    ):
+        assert token in content
+
+
 async def test_register_frontend_skips_when_http_or_frontend_missing(
     hass: HomeAssistant,
 ) -> None:

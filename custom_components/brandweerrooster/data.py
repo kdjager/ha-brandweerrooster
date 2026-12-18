@@ -32,6 +32,29 @@ class BrandweerroosterTask:
 
 
 @dataclass(frozen=True, slots=True)
+class BrandweerroosterDutyFunction:
+    """Normalized Brandweerrooster standby duty function."""
+
+    function_id: int
+    name: str
+    short_code: str | None = None
+    active: bool | None = None
+    display_order: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BrandweerroosterAvailabilityCode:
+    """Normalized Brandweerrooster availability code."""
+
+    code_id: int
+    name: str
+    short_code: str | None = None
+    description: str | None = None
+    html_color: str | None = None
+    available_for_crewing: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class BrandweerroosterAvailability:
     """Normalized current availability snapshot derived from combined_schedule."""
 
@@ -99,6 +122,12 @@ class BrandweerroosterCoordinatorData:
     latest_incident: BrandweerroosterIncident | None = None
     station_group_ids: frozenset[int] = field(default_factory=frozenset)
     tasks: dict[int, BrandweerroosterTask] = field(default_factory=dict)
+    duty_functions: dict[int, BrandweerroosterDutyFunction] = field(
+        default_factory=dict
+    )
+    availability_codes: dict[int, BrandweerroosterAvailabilityCode] = field(
+        default_factory=dict
+    )
 
 
 @dataclass

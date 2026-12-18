@@ -15,7 +15,11 @@ from homeassistant.components.sensor import (
 )
 
 from .const import AVAILABILITY_AVAILABLE, AVAILABILITY_UNAVAILABLE
-from .coordinator import availability_state_attributes, incident_state_attributes
+from .coordinator import (
+    availability_state_attributes,
+    incident_state_attributes,
+    station_location_attributes,
+)
 from .entity import BrandweerroosterEntity
 
 if TYPE_CHECKING:
@@ -65,6 +69,19 @@ def _latest_incident_attributes(
     return incident_state_attributes(data.latest_incident)
 
 
+def _station_location_value(
+    data: BrandweerroosterCoordinatorData,
+) -> str | None:
+    """Return the station name state value for the station location sensor."""
+    if data.station is None:
+        return None
+    raw_name = data.station.get("name")
+    if raw_name is None:
+        return None
+    name = str(raw_name).strip()
+    return name or None
+
+
 SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
     BrandweerroosterSensorEntityDescription(
         key="availability",
@@ -81,6 +98,13 @@ SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
         icon="mdi:fire-truck",
         value_fn=_latest_incident_value,
         attributes_fn=_latest_incident_attributes,
+    ),
+    BrandweerroosterSensorEntityDescription(
+        key="station_location",
+        translation_key="station_location",
+        icon="mdi:fire-station",
+        value_fn=_station_location_value,
+        attributes_fn=station_location_attributes,
     ),
 )
 

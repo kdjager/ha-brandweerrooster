@@ -91,6 +91,14 @@
         "name": "Decline incident response"
       }
     },
+    "calendar": {
+      "duties": {
+        "name": "Duties"
+      },
+      "availability_calendar": {
+        "name": "Availability"
+      }
+    },
     "datetime": {
       "availability_from": {
         "name": "Availability from"
@@ -109,6 +117,9 @@
       },
       "latest_incident": {
         "name": "Latest incident"
+      },
+      "station_location": {
+        "name": "Station location"
       }
     }
   },

@@ -91,6 +91,14 @@
         "name": "Opkomst weigeren"
       }
     },
+    "calendar": {
+      "duties": {
+        "name": "Diensten"
+      },
+      "availability_calendar": {
+        "name": "Beschikbaarheid"
+      }
+    },
     "datetime": {
       "availability_from": {
         "name": "Beschikbaarheid vanaf"
@@ -109,6 +117,9 @@
       },
       "latest_incident": {
         "name": "Laatste melding"
+      },
+      "station_location": {
+        "name": "Kazernelocatie"
       }
     }
   },

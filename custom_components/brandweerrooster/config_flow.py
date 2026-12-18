@@ -87,14 +87,12 @@ def _is_active_membership(membership: dict[str, Any], now: datetime) -> bool:
 
 
 def _format_station_label(group: dict[str, Any] | None, group_id: int) -> str:
-    """Build a human-readable station label."""
+    """Build a human-readable station label using only the station name."""
     if not group:
         return f"Station {group_id}"
-    name = str(group.get("name") or f"Station {group_id}").strip()
-    short_code = group.get("short_code")
-    if short_code and str(short_code) not in name:
-        return f"{short_code} — {name}"
-    return name
+    raw_name = group.get("name")
+    name = str(raw_name).strip() if raw_name is not None else ""
+    return name or f"Station {group_id}"
 
 
 def _build_station_options(

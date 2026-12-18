@@ -324,3 +324,97 @@ async def test_ws_incident_skips_enrichment_when_present_and_survives_error(
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+
+async def test_api_client_get_group() -> None:
+    """async_get_group calls GET /groups/{id} and returns parsed JSON."""
+    payload = {
+        "id": 5586,
+        "name": "Demo Kimi",
+        "coordinates": {"latitude": 52.3026675, "longitude": 5.0448121},
+    }
+    ok_response = MagicMock()
+    ok_response.status = HTTPStatus.OK
+    ok_response.json = AsyncMock(return_value=payload)
+
+    session = MagicMock()
+    session.request = AsyncMock(return_value=ok_response)
+
+    client = BrandweerroosterApiClient(
+        username="firefighter@brandweer.nl",
+        password="secret",
+        session=session,
+        tokens=BrandweerroosterTokens(
+            access_token="tok",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        ),
+    )
+
+    result = await client.async_get_group(5586)
+    assert result == payload
+    call_kwargs = session.request.call_args.kwargs
+    assert call_kwargs["method"] == "GET"
+    assert call_kwargs["url"].endswith("/groups/5586")
+
+
+async def test_station_location_sensor_enriches_via_group_endpoint_and_survives_error(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Coordinator fetches /groups/{id} for station coordinates and survives errors."""
+    freezer.move_to("2026-06-15T10:06:00+00:00")
+
+    entry = _create_mock_entry()
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.brandweerrooster.BrandweerroosterApiClient",
+            autospec=True,
+        ) as mock_client_cls,
+        patch(
+            "custom_components.brandweerrooster.BrandweerroosterIncidentWebsocket",
+            autospec=True,
+        ) as mock_ws_cls,
+    ):
+        client = _configure_mock_client(mock_client_cls)
+        # Simulate /groups omitting coordinates while /groups/10 returns them
+        client.async_get_groups.return_value = SAMPLE_GROUPS
+        client.async_get_group = AsyncMock(
+            return_value={
+                **SAMPLE_GROUPS[0],
+                "coordinates": {"latitude": 52.3026675, "longitude": 5.0448121},
+            }
+        )
+        mock_ws_cls.return_value.async_stop = AsyncMock()
+
+        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done()
+
+        client.async_get_group.assert_awaited_once_with(10)
+
+        entities = {
+            item.unique_id.removeprefix(f"{entry.entry_id}_"): item.entity_id
+            for item in er.async_entries_for_config_entry(
+                er.async_get(hass), entry.entry_id
+            )
+        }
+        station_state = hass.states.get(entities["station_location"])
+        assert station_state is not None
+        assert station_state.attributes["latitude"] == 52.3026675
+        assert station_state.attributes["longitude"] == 5.0448121
+
+        latest_state = hass.states.get(entities["latest_incident"])
+        assert latest_state is not None
+        assert latest_state.attributes["distance_from_station_km"] is not None
+
+        # Verify soft fallback when /groups/{id} raises an error
+        client.async_get_group.side_effect = (
+            BrandweerroosterApiClientCommunicationError("group lookup failed")
+        )
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert entry.runtime_data.coordinator.data is not None
+
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
