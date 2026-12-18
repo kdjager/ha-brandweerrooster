@@ -1,57 +1,121 @@
+# Copyright (c) 2026 Brandweerrooster
+# SPDX-License-Identifier: MIT
+
 """Sensor platform for Brandweerrooster."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
-from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+)
 
-from .entity import IntegrationBlueprintEntity
+from .const import AVAILABILITY_AVAILABLE, AVAILABILITY_UNAVAILABLE
+from .entity import BrandweerroosterEntity
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity_platform import AddEntitiesCallback
+    from homeassistant.helpers.typing import StateType
 
-    from .coordinator import BlueprintDataUpdateCoordinator
-    from .data import IntegrationBlueprintConfigEntry
+    from .coordinator import BrandweerroosterDataUpdateCoordinator
+    from .data import BrandweerroosterConfigEntry, BrandweerroosterCoordinatorData
 
-ENTITY_DESCRIPTIONS = (
-    SensorEntityDescription(
-        key="brandweerrooster",
-        name="Brandweerrooster Sensor",
-        icon="mdi:format-quote-close",
+
+@dataclass(frozen=True, kw_only=True)
+class BrandweerroosterSensorEntityDescription(SensorEntityDescription):
+    """Describe a Brandweerrooster sensor entity."""
+
+    value_fn: Callable[[BrandweerroosterCoordinatorData], StateType]
+    attributes_fn: (
+        Callable[[BrandweerroosterCoordinatorData], dict[str, Any]] | None
+    ) = None
+
+
+def _availability_attributes(
+    data: BrandweerroosterCoordinatorData,
+) -> dict[str, Any]:
+    """Build extra state attributes for the availability sensor."""
+    availability = data.availability
+    attributes: dict[str, Any] = {
+        "start_time": availability.start_time,
+        "end_time": availability.end_time,
+        "schedule_type": availability.schedule_type,
+        "standby_duty": availability.standby_duty,
+        "next_change": availability.next_change,
+    }
+    if availability.assigned_function_ids is not None:
+        attributes["assigned_function_ids"] = availability.assigned_function_ids
+    if data.station is not None and data.station.get("name") is not None:
+        attributes["station_name"] = data.station["name"]
+    return attributes
+
+
+SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
+    BrandweerroosterSensorEntityDescription(
+        key="availability",
+        translation_key="availability",
+        device_class=SensorDeviceClass.ENUM,
+        options=[AVAILABILITY_AVAILABLE, AVAILABILITY_UNAVAILABLE],
+        icon="mdi:account-clock",
+        value_fn=lambda data: data.availability.state,
+        attributes_fn=_availability_attributes,
     ),
 )
 
 
 async def async_setup_entry(
-    hass: HomeAssistant,  # noqa: ARG001 Unused function argument: `hass`
-    entry: IntegrationBlueprintConfigEntry,
+    hass: HomeAssistant,  # noqa: ARG001
+    entry: BrandweerroosterConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the sensor platform."""
+    coordinator = entry.runtime_data.coordinator
     async_add_entities(
         BrandweerroosterSensor(
-            coordinator=entry.runtime_data.coordinator,
-            entity_description=entity_description,
+            coordinator=coordinator,
+            entity_description=description,
         )
-        for entity_description in ENTITY_DESCRIPTIONS
+        for description in SENSOR_DESCRIPTIONS
     )
 
 
-class BrandweerroosterSensor(IntegrationBlueprintEntity, SensorEntity):
-    """Brandweerrooster Sensor class."""
+class BrandweerroosterSensor(BrandweerroosterEntity, SensorEntity):
+    """Representation of a Brandweerrooster sensor."""
+
+    entity_description: BrandweerroosterSensorEntityDescription
 
     def __init__(
         self,
-        coordinator: BlueprintDataUpdateCoordinator,
-        entity_description: SensorEntityDescription,
+        coordinator: BrandweerroosterDataUpdateCoordinator,
+        entity_description: BrandweerroosterSensorEntityDescription,
     ) -> None:
-        """Initialize the sensor class."""
-        super().__init__(coordinator)
+        """Initialize the Brandweerrooster sensor."""
+        super().__init__(
+            coordinator=coordinator,
+            entity_key=entity_description.key,
+        )
         self.entity_description = entity_description
 
     @property
-    def native_value(self) -> str | None:
+    def native_value(self) -> StateType:
         """Return the native value of the sensor."""
-        return self.coordinator.data.get("body")
+        if self.coordinator.data is None:
+            return None
+        return self.entity_description.value_fn(self.coordinator.data)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return extra state attributes for the sensor."""
+        if (
+            self.coordinator.data is None
+            or self.entity_description.attributes_fn is None
+        ):
+            return None
+        return self.entity_description.attributes_fn(self.coordinator.data)

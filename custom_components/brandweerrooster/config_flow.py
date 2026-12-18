@@ -1,98 +1,483 @@
-"""Adds config flow for Blueprint."""
+# Copyright (c) 2026 Brandweerrooster
+# SPDX-License-Identifier: MIT
+
+"""Config flow for Brandweerrooster."""
 
 from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.loader import async_get_loaded_integration
-from slugify import slugify
 
 from .api import (
-    IntegrationBlueprintApiClient,
-    IntegrationBlueprintApiClientAuthenticationError,
-    IntegrationBlueprintApiClientCommunicationError,
-    IntegrationBlueprintApiClientError,
+    BrandweerroosterApiClient,
+    BrandweerroosterApiClientAuthenticationError,
+    BrandweerroosterApiClientCommunicationError,
+    BrandweerroosterApiClientError,
 )
-from .const import DOMAIN, LOGGER
+from .const import (
+    CONF_GROUP_ID,
+    CONF_MEMBERSHIP_ID,
+    CONF_STATION_NAME,
+    CONF_USER_ID,
+    DOMAIN,
+    LOGGER,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
-class BlueprintFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
-    """Config flow for Blueprint."""
+def _parse_user_id(user_data: dict[str, Any]) -> int | None:
+    """Extract and validate the integer user ID from the profile response."""
+    raw_user_id = user_data.get("id")
+    if raw_user_id is None:
+        LOGGER.error("User profile response did not contain an 'id' field")
+        return None
+    try:
+        return int(raw_user_id)
+    except TypeError, ValueError:
+        LOGGER.error("Invalid user ID in profile response: %r", raw_user_id)
+        return None
+
+
+def _parse_iso_datetime(raw: Any) -> datetime | None:
+    """Parse an ISO-8601 date or datetime string into a timezone-aware UTC datetime."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _is_active_membership(membership: dict[str, Any], now: datetime) -> bool:
+    """Return True if the membership is currently active."""
+    if str(membership.get("status", "")).lower() != "active":
+        return False
+
+    active_until_raw = membership.get("active_until")
+    if active_until_raw:
+        active_until = _parse_iso_datetime(active_until_raw)
+        if active_until is None or active_until <= now:
+            return False
+
+    active_from_raw = membership.get("active_from")
+    if active_from_raw:
+        active_from = _parse_iso_datetime(active_from_raw)
+        if active_from is not None and active_from > now:
+            return False
+
+    return True
+
+
+def _format_station_label(group: dict[str, Any] | None, group_id: int) -> str:
+    """Build a human-readable station label."""
+    if not group:
+        return f"Station {group_id}"
+    name = str(group.get("name") or f"Station {group_id}").strip()
+    short_code = group.get("short_code")
+    if short_code and str(short_code) not in name:
+        return f"{short_code} — {name}"
+    return name
+
+
+def _build_station_options(
+    memberships: list[dict[str, Any]],
+    groups: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Resolve currently active station and team memberships to unique stations."""
+    now = datetime.now(UTC)
+    groups_by_id: dict[int, dict[str, Any]] = {}
+    for group in groups:
+        raw_id = group.get("id")
+        if raw_id is None:
+            continue
+        try:
+            groups_by_id[int(raw_id)] = group
+        except TypeError, ValueError:
+            continue
+
+    stations_by_id: dict[int, dict[str, Any]] = {}
+
+    for membership in memberships:
+        if not isinstance(membership, dict) or not _is_active_membership(
+            membership, now
+        ):
+            continue
+
+        try:
+            membership_id = int(membership["id"])
+            group_id = int(membership["group_id"])
+        except KeyError, TypeError, ValueError:
+            continue
+
+        group = groups_by_id.get(group_id)
+        is_team = bool(group and group.get("type") == "team")
+
+        if is_team and group is not None:
+            parent_id_raw = group.get("parent_group_id")
+            try:
+                station_id = (
+                    int(parent_id_raw) if parent_id_raw is not None else group_id
+                )
+            except TypeError, ValueError:
+                station_id = group_id
+            station_group = groups_by_id.get(station_id, group)
+            is_direct_station = False
+        else:
+            station_id = group_id
+            station_group = group
+            is_direct_station = True
+
+        existing = stations_by_id.get(station_id)
+        if existing is None or (is_direct_station and not existing["is_direct"]):
+            stations_by_id[station_id] = {
+                "membership_id": membership_id,
+                "group_id": station_id,
+                "label": _format_station_label(station_group, station_id),
+                "is_direct": is_direct_station,
+            }
+
+    valid_stations = sorted(
+        stations_by_id.values(),
+        key=lambda item: str(item["label"]).lower(),
+    )
+    return {
+        str(entry["group_id"]): {
+            "membership_id": entry["membership_id"],
+            "group_id": entry["group_id"],
+            "label": entry["label"],
+        }
+        for entry in valid_stations
+    }
+
+
+def _credentials_schema(default_username: str | None = None) -> vol.Schema:
+    """Build the username/password form schema."""
+    username_default: Any = (
+        default_username if default_username is not None else vol.UNDEFINED
+    )
+    return vol.Schema(
+        {
+            vol.Required(
+                CONF_USERNAME,
+                default=username_default,
+            ): selector.TextSelector(
+                selector.TextSelectorConfig(
+                    type=selector.TextSelectorType.EMAIL,
+                ),
+            ),
+            vol.Required(CONF_PASSWORD): selector.TextSelector(
+                selector.TextSelectorConfig(
+                    type=selector.TextSelectorType.PASSWORD,
+                ),
+            ),
+        },
+    )
+
+
+def _station_schema(
+    stations: dict[str, dict[str, Any]],
+    default_group_id: str | None = None,
+) -> vol.Schema:
+    """Build the station selection form schema."""
+    options = [
+        selector.SelectOptionDict(
+            value=group_key,
+            label=details["label"],
+        )
+        for group_key, details in stations.items()
+    ]
+    key_default: Any = (
+        default_group_id
+        if default_group_id is not None and default_group_id in stations
+        else vol.UNDEFINED
+    )
+    return vol.Schema(
+        {
+            vol.Required(
+                CONF_GROUP_ID,
+                default=key_default,
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=options,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                ),
+            ),
+        },
+    )
+
+
+class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
+    """Config flow for Brandweerrooster."""
 
     VERSION = 1
 
+    def __init__(self) -> None:
+        """Initialize the config flow."""
+        self._username: str = ""
+        self._password: str = ""
+        self._user_id: int = 0
+        self._stations: dict[str, dict[str, Any]] = {}
+
     async def async_step_user(
         self,
-        user_input: dict | None = None,
+        user_input: dict[str, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
-        """Handle a flow initialized by the user."""
-        _errors = {}
+        """Handle the initial credentials step."""
+        errors: dict[str, str] = {}
+
         if user_input is not None:
-            try:
-                await self._test_credentials(
-                    username=user_input[CONF_USERNAME],
-                    password=user_input[CONF_PASSWORD],
-                )
-            except IntegrationBlueprintApiClientAuthenticationError as exception:
-                LOGGER.warning(exception)
-                _errors["base"] = "auth"
-            except IntegrationBlueprintApiClientCommunicationError as exception:
-                LOGGER.error(exception)
-                _errors["base"] = "connection"
-            except IntegrationBlueprintApiClientError as exception:
-                LOGGER.exception(exception)
-                _errors["base"] = "unknown"
-            else:
-                await self.async_set_unique_id(
-                    ## Do NOT use this in production code
-                    ## The unique_id should never be something that can change
-                    ## https://developers.home-assistant.io/docs/config_entries_config_flow_handler#unique-ids
-                    unique_id=slugify(user_input[CONF_USERNAME])
-                )
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title=user_input[CONF_USERNAME],
-                    data=user_input,
-                )
+            username = user_input[CONF_USERNAME].strip()
+            password = user_input[CONF_PASSWORD]
+            errors = await self._async_authenticate_and_load_stations(
+                username=username,
+                password=password,
+            )
+            if not errors:
+                if len(self._stations) == 1:
+                    only_station = next(iter(self._stations.values()))
+                    return await self._async_create_station_entry(only_station)
+                return await self.async_step_select_membership()
 
-        integration = async_get_loaded_integration(self.hass, DOMAIN)
-        assert integration.documentation is not None, (  # noqa: S101
-            "Integration documentation URL is not set in manifest.json"
+        default_username = (
+            user_input.get(CONF_USERNAME) if user_input is not None else None
         )
-
         return self.async_show_form(
             step_id="user",
-            description_placeholders={
-                "documentation_url": integration.documentation,
-            },
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_USERNAME,
-                        default=(user_input or {}).get(CONF_USERNAME, vol.UNDEFINED),
-                    ): selector.TextSelector(
-                        selector.TextSelectorConfig(
-                            type=selector.TextSelectorType.TEXT,
-                        ),
-                    ),
-                    vol.Required(CONF_PASSWORD): selector.TextSelector(
-                        selector.TextSelectorConfig(
-                            type=selector.TextSelectorType.PASSWORD,
-                        ),
-                    ),
-                },
-            ),
-            errors=_errors,
+            data_schema=_credentials_schema(default_username),
+            errors=errors,
         )
 
-    async def _test_credentials(self, username: str, password: str) -> None:
-        """Validate credentials."""
-        client = IntegrationBlueprintApiClient(
+    async def async_step_select_membership(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> config_entries.ConfigFlowResult:
+        """Let the user choose which active station to configure."""
+        if user_input is not None:
+            selected_key = str(user_input[CONF_GROUP_ID])
+            selected = self._stations[selected_key]
+            return await self._async_create_station_entry(selected)
+
+        return self.async_show_form(
+            step_id="select_membership",
+            data_schema=_station_schema(self._stations),
+        )
+
+    async def async_step_reauth(
+        self,
+        entry_data: Mapping[str, Any],  # noqa: ARG002
+    ) -> config_entries.ConfigFlowResult:
+        """Handle re-authentication when credentials are no longer valid."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> config_entries.ConfigFlowResult:
+        """Confirm updated credentials during re-authentication."""
+        reauth_entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            username = user_input[CONF_USERNAME].strip()
+            password = user_input[CONF_PASSWORD]
+            errors = await self._async_authenticate_and_load_stations(
+                username=username,
+                password=password,
+            )
+            if not errors:
+                configured_group_id = int(reauth_entry.data[CONF_GROUP_ID])
+                expected_unique_id = f"{self._user_id}_{configured_group_id}"
+                await self.async_set_unique_id(expected_unique_id)
+                self._abort_if_unique_id_mismatch(reason="wrong_account")
+
+                station = self._stations.get(str(configured_group_id))
+                if station is None:
+                    errors["base"] = "no_memberships"
+                else:
+                    return self.async_update_reload_and_abort(
+                        reauth_entry,
+                        title=str(station["label"]),
+                        data_updates=self._build_entry_data(station),
+                    )
+
+        default_username = (
+            user_input[CONF_USERNAME]
+            if user_input is not None
+            else reauth_entry.data.get(CONF_USERNAME)
+        )
+        station_name = str(
+            reauth_entry.data.get(CONF_STATION_NAME) or reauth_entry.title
+        )
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            description_placeholders={"station_name": station_name},
+            data_schema=_credentials_schema(default_username),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> config_entries.ConfigFlowResult:
+        """Handle reconfiguration of credentials and/or station."""
+        reconfigure_entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            username = user_input[CONF_USERNAME].strip()
+            password = user_input[CONF_PASSWORD]
+            errors = await self._async_authenticate_and_load_stations(
+                username=username,
+                password=password,
+            )
+            if not errors:
+                if len(self._stations) == 1:
+                    only_station = next(iter(self._stations.values()))
+                    return await self._async_update_reconfigure_entry(
+                        reconfigure_entry,
+                        only_station,
+                    )
+                return await self.async_step_reconfigure_membership()
+
+        default_username = (
+            user_input[CONF_USERNAME]
+            if user_input is not None
+            else reconfigure_entry.data.get(CONF_USERNAME)
+        )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=_credentials_schema(default_username),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure_membership(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> config_entries.ConfigFlowResult:
+        """Let the user choose a station during reconfiguration."""
+        reconfigure_entry = self._get_reconfigure_entry()
+
+        if user_input is not None:
+            selected_key = str(user_input[CONF_GROUP_ID])
+            selected = self._stations[selected_key]
+            return await self._async_update_reconfigure_entry(
+                reconfigure_entry,
+                selected,
+            )
+
+        current_group_id = str(reconfigure_entry.data.get(CONF_GROUP_ID, ""))
+        return self.async_show_form(
+            step_id="reconfigure_membership",
+            data_schema=_station_schema(
+                self._stations,
+                default_group_id=current_group_id,
+            ),
+        )
+
+    async def _async_authenticate_and_load_stations(
+        self,
+        username: str,
+        password: str,
+    ) -> dict[str, str]:
+        """Validate credentials and populate active stations, returning any errors."""
+        try:
+            user_data, groups = await self._fetch_account_details(
+                username=username,
+                password=password,
+            )
+        except BrandweerroosterApiClientAuthenticationError as exception:
+            LOGGER.warning("Authentication failed: %s", exception)
+            return {"base": "invalid_auth"}
+        except BrandweerroosterApiClientCommunicationError as exception:
+            LOGGER.error("Connection error: %s", exception)
+            return {"base": "cannot_connect"}
+        except BrandweerroosterApiClientError as exception:
+            LOGGER.exception("Unexpected API error: %s", exception)
+            return {"base": "unknown"}
+
+        user_id = _parse_user_id(user_data)
+        if user_id is None:
+            return {"base": "unknown"}
+
+        memberships = user_data.get("memberships", [])
+        if not isinstance(memberships, list):
+            memberships = []
+
+        stations = _build_station_options(memberships, groups)
+        if not stations:
+            return {"base": "no_memberships"}
+
+        self._username = username
+        self._password = password
+        self._user_id = user_id
+        self._stations = stations
+        return {}
+
+    def _build_entry_data(self, station: dict[str, Any]) -> dict[str, Any]:
+        """Build the config entry data payload for a chosen station."""
+        return {
+            CONF_USERNAME: self._username,
+            CONF_PASSWORD: self._password,
+            CONF_USER_ID: self._user_id,
+            CONF_MEMBERSHIP_ID: int(station["membership_id"]),
+            CONF_GROUP_ID: int(station["group_id"]),
+            CONF_STATION_NAME: str(station["label"]),
+        }
+
+    async def _async_create_station_entry(
+        self,
+        station: dict[str, Any],
+    ) -> config_entries.ConfigFlowResult:
+        """Create the config entry for the chosen station."""
+        unique_id = f"{self._user_id}_{station['group_id']}"
+        await self.async_set_unique_id(unique_id)
+        self._abort_if_unique_id_configured()
+
+        return self.async_create_entry(
+            title=str(station["label"]),
+            data=self._build_entry_data(station),
+        )
+
+    async def _async_update_reconfigure_entry(
+        self,
+        reconfigure_entry: config_entries.ConfigEntry,
+        station: dict[str, Any],
+    ) -> config_entries.ConfigFlowResult:
+        """Update and reload an existing entry after reconfiguration."""
+        new_unique_id = f"{self._user_id}_{station['group_id']}"
+        if new_unique_id != reconfigure_entry.unique_id:
+            await self.async_set_unique_id(new_unique_id)
+            self._abort_if_unique_id_configured()
+
+        return self.async_update_reload_and_abort(
+            reconfigure_entry,
+            unique_id=new_unique_id,
+            title=str(station["label"]),
+            data_updates=self._build_entry_data(station),
+        )
+
+    async def _fetch_account_details(
+        self,
+        username: str,
+        password: str,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Validate credentials and fetch current user and groups."""
+        client = BrandweerroosterApiClient(
             username=username,
             password=password,
             session=async_get_clientsession(self.hass),
         )
-        await client.async_get_data()
+        user_data = await client.async_get_current_user()
+        groups = await client.async_get_groups()
+        return user_data, groups

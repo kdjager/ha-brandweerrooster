@@ -136,6 +136,9 @@ class BrandweerroosterApiClient:
                     url=OAUTH_TOKEN_URL,
                     data=payload,
                 )
+                if response.status == HTTPStatus.BAD_REQUEST:
+                    msg = "Invalid credentials or expired token"
+                    raise BrandweerroosterApiClientAuthenticationError(msg)
                 _verify_response_or_raise(response)
                 token_data: dict[str, Any] = await response.json()
         except TimeoutError as exception:
@@ -172,6 +175,13 @@ class BrandweerroosterApiClient:
             endpoint="/users/current",
         )
 
+    async def async_get_groups(self) -> list[dict[str, Any]]:
+        """Get all stations and teams visible to the current user."""
+        return await self._api_wrapper(
+            method="GET",
+            endpoint="/groups",
+        )
+
     async def async_get_incidents(
         self,
         page: int = 1,
@@ -189,7 +199,7 @@ class BrandweerroosterApiClient:
         membership_id: int,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any] | list[dict[str, Any]]:
         """Get combined schedule (availability) aligned to start of day."""
         now = datetime.now().astimezone()
         start = (start_time or now).replace(

@@ -1,0 +1,67 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Verbinden met Brandweerrooster",
+        "description": "Log in met je Brandweerrooster-account.",
+        "data": {
+          "username": "E-mailadres",
+          "password": "Wachtwoord"
+        }
+      },
+      "select_membership": {
+        "title": "Selecteer kazerne",
+        "description": "Kies welke actieve kazerne je aan Home Assistant wilt toevoegen.",
+        "data": {
+          "group_id": "Kazerne"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Brandweerrooster opnieuw authenticeren",
+        "description": "Je inloggegevens voor {station_name} zijn niet meer geldig. Log opnieuw in.",
+        "data": {
+          "username": "E-mailadres",
+          "password": "Wachtwoord"
+        }
+      },
+      "reconfigure": {
+        "title": "Brandweerrooster opnieuw configureren",
+        "description": "Werk je Brandweerrooster-inloggegevens bij of kies een andere kazerne.",
+        "data": {
+          "username": "E-mailadres",
+          "password": "Wachtwoord"
+        }
+      },
+      "reconfigure_membership": {
+        "title": "Selecteer kazerne",
+        "description": "Kies welke actieve kazerne deze integratie moet uitlezen.",
+        "data": {
+          "group_id": "Kazerne"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Ongeldig e-mailadres of wachtwoord.",
+      "cannot_connect": "Kan geen verbinding maken met Brandweerrooster.",
+      "no_memberships": "Geen actieve kazernes gevonden voor dit account.",
+      "unknown": "Er is een onverwachte fout opgetreden."
+    },
+    "abort": {
+      "already_configured": "Deze kazerne is al geconfigureerd.",
+      "reauth_successful": "Opnieuw authenticeren is gelukt.",
+      "reconfigure_successful": "Opnieuw configureren is gelukt.",
+      "wrong_account": "Log in met hetzelfde Brandweerrooster-account als oorspronkelijk geconfigureerd."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "availability": {
+        "name": "Beschikbaarheid",
+        "state": {
+          "available": "Beschikbaar",
+          "unavailable": "Niet beschikbaar"
+        }
+      }
+    }
+  }
+}

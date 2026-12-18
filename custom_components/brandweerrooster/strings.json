@@ -1,0 +1,67 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Brandweerrooster",
+        "description": "Log in with your Brandweerrooster account.",
+        "data": {
+          "username": "Email address",
+          "password": "Password"
+        }
+      },
+      "select_membership": {
+        "title": "Select station",
+        "description": "Choose which active station you want to add to Home Assistant.",
+        "data": {
+          "group_id": "Station"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Brandweerrooster",
+        "description": "Your Brandweerrooster credentials for {station_name} are no longer valid. Please log in again.",
+        "data": {
+          "username": "Email address",
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Brandweerrooster",
+        "description": "Update your Brandweerrooster credentials or switch stations.",
+        "data": {
+          "username": "Email address",
+          "password": "Password"
+        }
+      },
+      "reconfigure_membership": {
+        "title": "Select station",
+        "description": "Choose which active station this entry should monitor.",
+        "data": {
+          "group_id": "Station"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid email address or password.",
+      "cannot_connect": "Unable to connect to Brandweerrooster.",
+      "no_memberships": "No active stations found for this account.",
+      "unknown": "Unexpected error occurred."
+    },
+    "abort": {
+      "already_configured": "This station is already configured.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "wrong_account": "Please sign in with the same Brandweerrooster account that was originally configured."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "availability": {
+        "name": "Availability",
+        "state": {
+          "available": "Available",
+          "unavailable": "Unavailable"
+        }
+      }
+    }
+  }
+}
