@@ -39,11 +39,19 @@ python3 -m ruff check .
 
 ## Testing
 
-Run the full test suite with `pytest`:
+Install the pinned test dependencies into a dedicated virtual environment (kept separate from `requirements_dev.txt`):
 
 ```bash
-pytest -v
+python3 -m pip install -r requirements_test.txt
 ```
+
+Run the full test suite with coverage enforcement (minimum 95%, matching the `.github/workflows/test.yml` CI workflow):
+
+```bash
+./scripts/test
+```
+
+You can pass extra `pytest` arguments directly, or override the interpreter path via `PYTEST_BIN=/path/to/pytest ./scripts/test -v`.
 
 ### Dev Container
 

@@ -490,3 +490,45 @@ async def test_coordinator_retries_and_returns_partial_on_timeout(
         )
         assert partial["truncated"] is True
         assert partial["total_incidents"] == INCIDENT_STATS_PER_PAGE
+
+
+def test_incident_stats_helper_edge_cases() -> None:
+    """Incident stats helpers handle naive datetimes, invalid ints, and non-dicts."""
+    from custom_components.brandweerrooster.incident_stats import (  # noqa: PLC0415
+        _parse_int_list,
+        _parse_iso_datetime,
+        _parse_optional_int,
+    )
+
+    assert _parse_optional_int(True) is None  # noqa: FBT003
+    assert _parse_optional_int("abc") is None
+    assert _parse_int_list("not-a-list") == []
+    assert _parse_iso_datetime("   ") is None
+    assert _parse_iso_datetime("bad-timestamp") is None
+    assert _parse_iso_datetime("2026-06-15T10:00:00") == datetime(
+        2026, 6, 15, 10, 0, tzinfo=UTC
+    )
+
+    start, end, preset = resolve_stats_date_range(
+        datetime(2026, 6, 15, 12, 0),  # noqa: DTZ001
+        preset=INCIDENT_STATS_PRESET_WEEK,
+    )
+    assert preset == INCIDENT_STATS_PRESET_WEEK
+    assert start.tzinfo is not None
+    assert end.tzinfo is not None
+
+    assert (
+        page_is_older_than(
+            ["not-a-dict", {"id": 1}],  # type: ignore[list-item]
+            datetime(2026, 6, 15, tzinfo=UTC),
+        )
+        is False
+    )
+    result = aggregate_incidents_by_task(
+        ["not-a-dict"],  # type: ignore[list-item]
+        start_time=datetime(2026, 6, 1, tzinfo=UTC),
+        end_time=datetime(2026, 6, 30, tzinfo=UTC),
+        station_group_ids=[10],
+        tasks={},
+    )
+    assert result["total_incidents"] == 0

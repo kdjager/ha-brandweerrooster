@@ -776,3 +776,28 @@ async def test_reauth_and_reconfigure_fireservicerota_host(
     assert nl_entry.data[CONF_HOST] == HOST_FIRESERVICEROTA
     assert nl_entry.unique_id == f"{HOST_FIRESERVICEROTA}_42_20"
     await hass.async_block_till_done()
+
+
+def test_config_flow_helper_edge_cases() -> None:
+    """Config flow helpers safely handle malformed user, group, and option values."""
+    from custom_components.brandweerrooster.config_flow import (  # noqa: PLC0415
+        _build_station_options,
+        _parse_user_id,
+        _resolve_scan_interval_minutes,
+    )
+
+    assert _parse_user_id({"id": "not-an-int"}) is None
+    assert _resolve_scan_interval_minutes(True) == 5  # noqa: FBT003
+    assert _resolve_scan_interval_minutes("invalid") == 5
+    assert _resolve_scan_interval_minutes(None) == 5
+
+    stations = _build_station_options(
+        [{"id": 1001, "group_id": 21, "status": "active"}],
+        [
+            {"id": None, "name": "No ID"},
+            {"id": "bad", "name": "Bad ID"},
+            {"id": 21, "name": "Team A", "type": "team", "parent_group_id": "bad"},
+        ],
+    )
+    assert list(stations) == ["21"]
+    assert stations["21"]["group_id"] == 21

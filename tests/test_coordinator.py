@@ -585,3 +585,106 @@ async def test_coordinator_ws_incident_matches_responding_crew_group(
     )
     await hass.async_block_till_done()
     assert len(events) == 1
+
+
+def test_coordinator_pure_helper_edge_cases() -> None:
+    """Coordinator parsing helpers handle invalid/missing inputs cleanly."""
+    from custom_components.brandweerrooster.coordinator import (  # noqa: PLC0415
+        _find_station,
+        _parse_int_list,
+        _parse_iso_datetime,
+        _parse_optional_int,
+        parse_availability_codes,
+        parse_duty_functions,
+        parse_tasks,
+    )
+
+    assert _parse_iso_datetime("2026-06-15T10:00:00") == datetime(
+        2026, 6, 15, 10, 0, tzinfo=UTC
+    )
+    assert _find_station([{"id": "bad"}], 10) is None
+    assert _parse_optional_int("bad") is None
+    assert _parse_int_list([True, "bad", 7]) == [7]
+    assert parse_tasks(["skip", {"id": None}]) == {}
+    assert parse_duty_functions(["skip", {"id": None}]) == {}
+    assert parse_availability_codes(["skip", {"id": None}]) == {}
+    assert parse_incident({"id": "bad"}) is None
+
+
+async def test_coordinator_method_error_and_fallback_paths(
+    hass: HomeAssistant,
+) -> None:
+    """Coordinator methods surface HA/validation errors and soft-fail lookups."""
+    from homeassistant.exceptions import (  # noqa: PLC0415
+        HomeAssistantError,
+        ServiceValidationError,
+    )
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Weesp",
+        unique_id="42_10",
+        data={
+            CONF_USERNAME: "ff@brandweer.nl",
+            CONF_PASSWORD: "secret",
+            CONF_USER_ID: 42,
+            CONF_MEMBERSHIP_ID: 1001,
+            CONF_GROUP_ID: 10,
+            CONF_STATION_NAME: "Weesp",
+        },
+    )
+    entry.add_to_hass(hass)
+    client = _create_mock_client()
+    client.async_get_incidents.return_value = []
+    coordinator = BrandweerroosterDataUpdateCoordinator(
+        hass=hass,
+        config_entry=entry,
+        client=client,
+    )
+    await coordinator.async_refresh()
+
+    with pytest.raises(HomeAssistantError, match="Failed while testing"):
+        coordinator._raise_action_error(
+            BrandweerroosterApiClientCommunicationError("boom"),
+            "testing",
+        )
+
+    with pytest.raises(ServiceValidationError, match="No active incident"):
+        await coordinator.async_respond_to_incident(status="acknowledged")
+
+    with pytest.raises(ServiceValidationError, match="No text-to-speech URL"):
+        await coordinator.async_get_incident_tts_url()
+
+    client.async_get_membership_schedule.side_effect = (
+        BrandweerroosterApiClientCommunicationError("schedule down")
+    )
+    with pytest.raises(HomeAssistantError, match="fetching schedule"):
+        await coordinator.async_get_schedule_for_range(
+            datetime(2026, 7, 2, tzinfo=UTC),
+            datetime(2026, 7, 1, tzinfo=UTC),
+        )
+
+    client.async_get_incident.side_effect = BrandweerroosterApiClientCommunicationError(
+        "tts down"
+    )
+    with pytest.raises(HomeAssistantError, match="fetching incident TTS audio"):
+        await coordinator.async_get_incident_tts_url(incident_id=9999)
+
+    client.async_get_memberships.side_effect = (
+        BrandweerroosterApiClientCommunicationError("memberships down")
+    )
+    assert (
+        await coordinator._async_fetch_paginated_list(
+            lambda page, per_page: client.async_get_memberships(
+                group_id=10, page=page, per_page=per_page
+            ),
+            "memberships",
+            "memberships",
+            10,
+        )
+        == []
+    )
+    client.async_get_availability_requirement_schedule = AsyncMock(
+        side_effect=BrandweerroosterApiClientCommunicationError("req down")
+    )
+    assert await coordinator._async_fetch_requirement_schedule(501) is None

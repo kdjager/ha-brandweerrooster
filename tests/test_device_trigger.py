@@ -11,8 +11,12 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
+import pytest
 from homeassistant.components import automation
-from homeassistant.components.device_automation import DeviceAutomationType
+from homeassistant.components.device_automation import (
+    DeviceAutomationType,
+    InvalidDeviceAutomationConfig,
+)
 from homeassistant.const import (
     CONF_DEVICE_ID,
     CONF_DOMAIN,
@@ -464,3 +468,72 @@ async def test_coordinator_survives_task_endpoint_failure(
         assert entry.runtime_data.coordinator.data is not None
         assert entry.runtime_data.coordinator.data.tasks == {}
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_device_trigger_edge_cases(hass: HomeAssistant) -> None:
+    """Device trigger helpers handle missing devices, empty data, and bad IDs."""
+    from custom_components.brandweerrooster.device_trigger import (  # noqa: PLC0415
+        _event_matches_tasks,
+        _get_station_tasks,
+        _parse_task_filters,
+        _resolve_entry_id_for_device,
+        async_attach_trigger,
+        async_get_triggers,
+    )
+
+    assert _resolve_entry_id_for_device(hass, "nonexistent") is None
+    assert _get_station_tasks(hass, "nonexistent") == []
+    assert await async_get_triggers(hass, "nonexistent") == []
+
+    with pytest.raises(InvalidDeviceAutomationConfig):
+        await async_attach_trigger(
+            hass,
+            {
+                CONF_PLATFORM: "device",
+                CONF_DOMAIN: DOMAIN,
+                CONF_DEVICE_ID: "nonexistent",
+                CONF_TYPE: TRIGGER_TYPE_INCIDENT_ALERT,
+            },
+            AsyncMock(),
+            {"trigger_data": {}, "variables": {}},  # type: ignore[typeddict-item]
+        )
+
+    # Device with no DOMAIN identifier falls back to config_entries
+    entry = _create_mock_entry()
+    entry.add_to_hass(hass)
+    other_entry = MockConfigEntry(domain="other", data={})
+    other_entry.add_to_hass(hass)
+    dev_reg = dr.async_get(hass)
+    fallback_dev = dev_reg.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={("other_domain", "abc")},
+    )
+    assert _resolve_entry_id_for_device(hass, fallback_dev.id) == entry.entry_id
+    # Entry without runtime_data returns []
+    assert _get_station_tasks(hass, fallback_dev.id) == []
+
+    # Entry with runtime_data.coordinator.data is None returns []
+    entry.runtime_data = MagicMock()
+    entry.runtime_data.coordinator.data = None
+    assert _get_station_tasks(hass, fallback_dev.id) == []
+
+    # Device bound only to non-DOMAIN entry returns None
+    non_domain_dev = dev_reg.async_get_or_create(
+        config_entry_id=other_entry.entry_id,
+        identifiers={("other", "xyz")},
+    )
+    assert _resolve_entry_id_for_device(hass, non_domain_dev.id) is None
+
+    # Filter parsing & event matching ignore blanks, booleans, and invalid values
+    ids, names = _parse_task_filters([" ", "101", "TS 4531"])
+    assert ids == frozenset({101})
+    assert names == frozenset({"ts 4531"})
+    assert (
+        _event_matches_tasks(
+            {"task_ids": [True, "bad", None, 202], "task_names": ["  "]},
+            ids,
+            names,
+        )
+        is False
+    )
+    assert _event_matches_tasks({"task_ids": [101]}, ids, names) is True

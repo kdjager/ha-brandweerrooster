@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+
+set -e
+
+cd "$(dirname "$0")/.."
+
+PYTEST_BIN="${PYTEST_BIN:-pytest}"
+
+"${PYTEST_BIN}" \
+    --cov=custom_components.brandweerrooster \
+    --cov-report=term-missing \
+    --cov-fail-under=95 \
+    "$@"

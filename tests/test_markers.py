@@ -228,3 +228,15 @@ async def test_entities_expose_marker_entity_pictures(
         assert active_alert_state.attributes["entity_picture"] == build_marker_url(
             MARKER_KIND_ALERT, entry.entry_id, "Kazerne Centrum"
         )
+
+
+def test_marker_label_fallback_and_long_font_size() -> None:
+    """Marker helpers fall back to entry title and shrink font for long labels."""
+    from custom_components.brandweerrooster.markers import (  # noqa: PLC0415
+        _label_font_size,
+        resolve_entry_station_name,
+    )
+
+    entry = MockConfigEntry(domain=DOMAIN, title="Kazerne Oost", data={})
+    assert resolve_entry_station_name(entry) == "Kazerne Oost"
+    assert _label_font_size("LONGSTATION") == 13

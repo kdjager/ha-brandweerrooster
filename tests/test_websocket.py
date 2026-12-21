@@ -18,9 +18,14 @@ from aiohttp import WSMessage, WSMsgType
 from custom_components.brandweerrooster.api import (
     BrandweerroosterApiClient,
     BrandweerroosterApiClientAuthenticationError,
+    BrandweerroosterApiClientCommunicationError,
     BrandweerroosterTokens,
 )
-from custom_components.brandweerrooster.const import WS_CHANNEL_INCIDENTS
+from custom_components.brandweerrooster.const import (
+    HOST_FIRESERVICEROTA,
+    WS_BASE_URL,
+    WS_CHANNEL_INCIDENTS,
+)
 from custom_components.brandweerrooster.websocket import (
     BrandweerroosterIncidentWebsocket,
 )
@@ -262,3 +267,178 @@ async def test_websocket_async_stop_cancels_backoff() -> None:
     await asyncio.sleep(0.05)
     await ws_client.async_stop()
     assert ws_client._task is None
+
+
+def test_websocket_properties_and_host_resolution() -> None:
+    """Properties expose URL/group/state and fall back to default host."""
+    client_with_host = MagicMock()
+    client_with_host.host = HOST_FIRESERVICEROTA
+    ws_fsr = BrandweerroosterIncidentWebsocket(
+        session=MagicMock(),
+        client=client_with_host,
+        group_id=55,
+        on_incident=AsyncMock(),
+    )
+    assert HOST_FIRESERVICEROTA in ws_fsr.ws_url
+    assert ws_fsr.group_id == 55
+    assert ws_fsr.is_connected is False
+    assert ws_fsr.is_running is False
+
+    client_without_host = MagicMock()
+    client_without_host.host = None
+    ws_default = BrandweerroosterIncidentWebsocket(
+        session=MagicMock(),
+        client=client_without_host,
+        group_id=10,
+        on_incident=AsyncMock(),
+    )
+    assert ws_default.ws_url == WS_BASE_URL
+
+
+async def test_websocket_start_idempotent_and_stop_closes_open_ws() -> None:
+    """start() avoids duplicate tasks and async_stop() closes an open WebSocket."""
+    entry = MagicMock()
+    fake_task = MagicMock()
+    fake_task.done.return_value = False
+    created_coros: list[Any] = []
+
+    def _create_bg(_hass: Any, coro: Any, *, name: str) -> Any:
+        assert name.endswith("_ws")
+        created_coros.append(coro)
+        return fake_task
+
+    entry.async_create_background_task = MagicMock(side_effect=_create_bg)
+
+    ws_client = BrandweerroosterIncidentWebsocket(
+        session=MagicMock(),
+        client=MagicMock(),
+        group_id=10,
+        on_incident=AsyncMock(),
+    )
+    ws_client.start(MagicMock(), entry)
+    ws_client.start(MagicMock(), entry)
+    assert entry.async_create_background_task.call_count == 1
+    assert ws_client.is_running is True
+    for coro in created_coros:
+        coro.close()
+
+    # Open fake WS + real cancellable task for async_stop
+    open_ws = _FakeWebSocket([])
+    ws_client._ws = open_ws  # type: ignore[assignment]
+    assert ws_client.is_connected is True
+
+    async def _hang() -> None:
+        await asyncio.sleep(10)
+
+    ws_client._task = asyncio.create_task(_hang())
+    await ws_client.async_stop()
+    assert open_ws.closed is True
+    assert ws_client._task is None
+
+
+async def test_websocket_transient_token_error_retries_and_notifies() -> None:
+    """Transient token errors notify connection failure and retry after backoff."""
+    ws_ok = _FakeWebSocket([_text_msg({"type": "confirm_subscription"})])
+    session = MagicMock()
+    session.ws_connect = MagicMock(return_value=ws_ok)
+    api_client = MagicMock()
+    api_client.async_get_access_token = AsyncMock(
+        side_effect=[
+            BrandweerroosterApiClientCommunicationError("temporary outage"),
+            "valid-tok",
+        ]
+    )
+    failures: list[int] = []
+    connected: list[bool] = []
+    ws_client = BrandweerroosterIncidentWebsocket(
+        session=session,
+        client=api_client,
+        group_id=10,
+        on_incident=AsyncMock(),
+        on_connected=lambda: (
+            connected.append(True),
+            setattr(ws_client, "_stopped", True),
+            ws_client._stop_event.set(),
+        ),
+        on_connection_failed=failures.append,
+        reconnect_initial_delay=0.01,
+    )
+    await ws_client.async_listen()
+    assert failures == [1]
+    assert connected == [True]
+
+
+async def test_websocket_handles_malformed_frames_control_and_callback_errors() -> None:
+    """Malformed frames, reject_subscription, and callback exceptions are handled."""
+    fake_ws = _FakeWebSocket(
+        [
+            WSMessage(type=WSMsgType.TEXT, data="{not-json", extra=None),
+            WSMessage(type=WSMsgType.TEXT, data="[1, 2, 3]", extra=None),
+            _text_msg({"message": "{bad-incident-json"}),
+            _text_msg({"message": 12345}),
+            _text_msg({"message": {"id": 9100, "type": "incident_alert"}}),
+            _text_msg({"type": "reject_subscription"}),
+        ]
+    )
+    session = MagicMock()
+    session.ws_connect = MagicMock(return_value=fake_ws)
+    api_client = MagicMock()
+    api_client.async_get_access_token = AsyncMock(return_value="tok")
+    on_incident = AsyncMock(side_effect=RuntimeError("handler bug"))
+    ws_client = BrandweerroosterIncidentWebsocket(
+        session=session,
+        client=api_client,
+        group_id=10,
+        on_incident=on_incident,
+        reconnect_initial_delay=0.01,
+    )
+    # Stop right after first connection finishes
+    orig_run = ws_client._async_run_connection
+
+    async def _run_once(token: str) -> Any:
+        outcome = await orig_run(token)
+        ws_client._stopped = True
+        ws_client._stop_event.set()
+        return outcome
+
+    ws_client._async_run_connection = _run_once  # type: ignore[method-assign]
+    await ws_client.async_listen()
+    on_incident.assert_awaited_once()
+
+
+async def test_websocket_closed_frame_500_handshake_and_cancel_close() -> None:
+    """CLOSED frames, HTTP 500 handshakes, and cancellation close cleanly."""
+    ws_closed = _FakeWebSocket([WSMessage(type=WSMsgType.CLOSED, data="", extra=None)])
+    err_500 = aiohttp.WSServerHandshakeError(
+        request_info=MagicMock(),
+        history=(),
+        status=HTTPStatus.INTERNAL_SERVER_ERROR,
+        message="Server Error",
+    )
+    session = MagicMock()
+    session.ws_connect = MagicMock(side_effect=[ws_closed, err_500])
+    api_client = MagicMock()
+    api_client.async_get_access_token = AsyncMock(return_value="tok")
+    failures: list[int] = []
+
+    ws_client = BrandweerroosterIncidentWebsocket(
+        session=session,
+        client=api_client,
+        group_id=10,
+        on_incident=AsyncMock(),
+        on_connection_failed=lambda count: (
+            failures.append(count),
+            setattr(ws_client, "_stopped", count >= 2),
+            ws_client._stop_event.set() if count >= 2 else None,
+        ),
+        reconnect_initial_delay=0.01,
+    )
+    await ws_client.async_listen()
+    assert failures == [1, 2]
+
+    # _async_close_ws closes open websocket and clears reference
+    open_ws = _FakeWebSocket([])
+    ws_client._ws = open_ws  # type: ignore[assignment]
+    await ws_client._async_close_ws()
+    assert open_ws.closed is True
+    assert ws_client._ws is None

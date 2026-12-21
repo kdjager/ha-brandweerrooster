@@ -220,3 +220,16 @@ async def test_diagnostics_handles_missing_data_and_websocket(
     assert result["coordinator"]["update_interval_seconds"] is None
     assert result["websocket"] is None
     assert result["data"] is None
+
+
+def test_diagnostics_helpers_return_none_when_station_or_incident_missing() -> None:
+    """Station and incident summary helpers return None when absent."""
+    from custom_components.brandweerrooster.diagnostics import (  # noqa: PLC0415
+        _build_incident_summary,
+        _build_station_summary,
+    )
+
+    data = MagicMock()
+    data.station = None
+    assert _build_station_summary(data) is None
+    assert _build_incident_summary(None) is None

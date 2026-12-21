@@ -605,3 +605,99 @@ async def test_calendar_get_events_caching_dedup_and_invalidation(
         )
         # Re-fetches because cache was invalidated
         assert client.async_get_membership_schedule.await_count == 2
+
+
+def test_calendar_helper_and_entity_edge_cases() -> None:
+    """Calendar builders cover activity attendance, fallback labels, and None data."""
+    from custom_components.brandweerrooster.calendar import (  # noqa: PLC0415
+        CALENDAR_DESCRIPTIONS,
+        BrandweerroosterCalendar,
+        _merge_and_filter_events,
+        _resolve_duty_function_labels,
+        build_availability_events,
+        build_duty_events,
+        is_duty_interval,
+    )
+    from custom_components.brandweerrooster.data import (  # noqa: PLC0415
+        BrandweerroosterAvailability,
+        BrandweerroosterCoordinatorData,
+        BrandweerroosterDutyFunction,
+    )
+
+    assert is_duty_interval({"detailed_availability": {"activity_attendance": True}})
+    names, details = _resolve_duty_function_labels(
+        {"assigned_function_ids": [1]},
+        {
+            1: BrandweerroosterDutyFunction(
+                function_id=1, name="Driver", short_code=None
+            )
+        },
+    )
+    assert names == ["Driver"]
+    assert details == ["Driver"]
+    start = datetime(2026, 6, 15, 0, 0, tzinfo=UTC)
+    end = datetime(2026, 6, 16, 0, 0, tzinfo=UTC)
+    assert (
+        _merge_and_filter_events(
+            [], uid_prefix="duty", start_bound=start, end_bound=end
+        )
+        == []
+    )
+
+    data = BrandweerroosterCoordinatorData(
+        user={},
+        groups=[],
+        station=None,
+        station_group_ids=frozenset({10}),
+        schedule=[],
+        incidents=[],
+        availability=BrandweerroosterAvailability(state="available"),
+    )
+    duty_events = build_duty_events(
+        [
+            {
+                "start_time": "2026-06-15T12:00:00+00:00",
+                "end_time": "2026-06-15T10:00:00+00:00",
+                "standby_duty": True,
+            },
+            {
+                "start_time": "2026-06-15T08:00:00+00:00",
+                "end_time": "2026-06-15T10:00:00+00:00",
+                "standby_duty": True,
+            },
+        ],
+        data,
+        start_bound=start,
+        end_bound=end,
+    )
+    assert duty_events[0].summary == "Standby duty"
+
+    avail_events = build_availability_events(
+        [
+            {
+                "start_time": "2026-06-15T12:00:00+00:00",
+                "end_time": "2026-06-15T10:00:00+00:00",
+                "available": False,
+                "comments": "Invalid range",
+            },
+            {
+                "start_time": "2026-06-15T08:00:00+00:00",
+                "end_time": "2026-06-15T10:00:00+00:00",
+                "available": False,
+                "comments": "Holiday",
+            },
+        ],
+        data,
+        start_bound=start,
+        end_bound=end,
+    )
+    assert avail_events[0].summary == "Unavailable"
+
+    coordinator = MagicMock()
+    coordinator.config_entry.entry_id = "e1"
+    coordinator.config_entry.title = "Weesp"
+    coordinator.config_entry.data = {CONF_GROUP_ID: 10, CONF_STATION_NAME: "Weesp"}
+    coordinator.data = None
+    cal = BrandweerroosterCalendar(coordinator, CALENDAR_DESCRIPTIONS[0])
+    assert cal._default_station_name() == "Weesp"
+    assert cal.event is None

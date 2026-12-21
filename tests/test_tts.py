@@ -393,3 +393,81 @@ async def test_play_incident_tts_service(hass: HomeAssistant) -> None:
             )
 
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_media_source_resolve_errors(hass: HomeAssistant) -> None:
+    """MediaSource raises Unresolvable for malformed, missing, or empty items."""
+    from dataclasses import replace  # noqa: PLC0415
+
+    from homeassistant.components.media_source import (  # noqa: PLC0415
+        MediaSourceItem,
+    )
+
+    from custom_components.brandweerrooster.media_source import (  # noqa: PLC0415
+        BrandweerroosterMediaSource,
+    )
+
+    source = BrandweerroosterMediaSource(hass)
+
+    with pytest.raises(Unresolvable, match="Invalid"):
+        await source.async_resolve_media(
+            MediaSourceItem(hass, DOMAIN, "no-slash", None)
+        )
+
+    with pytest.raises(Unresolvable, match="Unknown"):
+        await source.async_resolve_media(
+            MediaSourceItem(hass, DOMAIN, "entry1/unknown_kind", None)
+        )
+
+    with pytest.raises(Unresolvable, match="unloaded"):
+        await source.async_resolve_media(
+            MediaSourceItem(hass, DOMAIN, f"missing/{MEDIA_ITEM_TTS}", None)
+        )
+
+    entry = _create_mock_entry()
+    entry.add_to_hass(hass)
+    with (
+        patch(
+            "custom_components.brandweerrooster.BrandweerroosterApiClient",
+            autospec=True,
+        ) as mock_client_cls,
+        patch(
+            "custom_components.brandweerrooster.BrandweerroosterIncidentWebsocket",
+            autospec=True,
+        ) as mock_ws_cls,
+    ):
+        _configure_mock_client(mock_client_cls)
+        mock_ws_cls.return_value.async_stop = AsyncMock()
+        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done()
+
+        coord = entry.runtime_data.coordinator
+        assert coord.data is not None
+        assert coord.data.latest_incident is not None
+
+        # No URL on latest incident -> Unresolvable
+        coord.data = replace(
+            coord.data,
+            latest_incident=replace(
+                coord.data.latest_incident,
+                message_to_speech_url=None,
+                alert_tone_url=None,
+            ),
+        )
+        with pytest.raises(Unresolvable, match="No tts URL"):
+            await source.async_resolve_media(
+                MediaSourceItem(
+                    hass, DOMAIN, f"{entry.entry_id}/{MEDIA_ITEM_TTS}", None
+                )
+            )
+
+        # No latest incident at all -> Unresolvable
+        coord.data = replace(coord.data, latest_incident=None)
+        with pytest.raises(Unresolvable, match="No incident audio"):
+            await source.async_resolve_media(
+                MediaSourceItem(
+                    hass, DOMAIN, f"{entry.entry_id}/{MEDIA_ITEM_ALERT_TONE}", None
+                )
+            )
+
+        assert await hass.config_entries.async_unload(entry.entry_id)

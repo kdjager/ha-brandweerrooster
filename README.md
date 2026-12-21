@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 > [!IMPORTANT]
-> **Unofficial integration / Disclaimer:** This is an independent community project and is **not** officially affiliated with, endorsed by, sponsored by, or maintained by **Brandweerrooster** or **FireServiceRota** (FireServiceRota B.V.). It exclusively uses data and functionality accessible through their **official public API** (REST API v2 and ActionCable WebSocket API) with your own account credentials.
+> **Unofficial integration / Disclaimer:** This is an independent community project and is **not** officially affiliated with, endorsed by, sponsored by, or maintained by **Brandweerrooster** or **FireServiceRota** (FireServiceRota B.V.). It exclusively uses data and functionality accessible through their **official public API** (REST API v2 and AnyCable WebSocket API) with your own account credentials.
 
 Full-featured Home Assistant integration for **Brandweerrooster** (`www.brandweerrooster.nl`) and **FireServiceRota** (`www.fireservicerota.co.uk`) with real-time WebSocket incident alerts, station crewing breakdowns, availability controls, calendars, statistics, **5 bundled custom Lovelace cards**, and **4 bundled automation blueprints**.
 

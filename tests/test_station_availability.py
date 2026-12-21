@@ -679,3 +679,120 @@ async def test_coordinator_resolves_id_only_members_via_memberships_and_users(
             "Jan van der Berg",
             "Klaas de Vries",
         ]
+
+
+def test_station_availability_parser_edge_cases() -> None:
+    """Station availability parsers handle malformed, relative, and duplicate data."""
+    from custom_components.brandweerrooster.station_availability import (  # noqa: PLC0415
+        _extract_icon_url,
+        _fallback_skills_from_requirement,
+        _normalize_icon_url,
+        _parse_available_members,
+        _parse_iso_datetime,
+        _parse_optional_int,
+        _parse_skill_status_list,
+        _select_active_interval,
+        build_membership_name_lookup,
+        collect_unresolved_user_ids,
+        filter_station_availability_requirements,
+        needs_membership_lookup,
+        parse_availability_requirement_schedule,
+        parse_skills,
+    )
+
+    assert _parse_optional_int("bad") is None
+    assert _parse_iso_datetime(None) is None
+    assert _parse_iso_datetime("not-iso") is None
+    assert _parse_iso_datetime("2026-06-15T10:00:00") == datetime(
+        2026, 6, 15, 10, 0, tzinfo=UTC
+    )
+    assert _normalize_icon_url(
+        "//cdn.example.com/i.png", "www.brandweerrooster.nl"
+    ) == ("https://cdn.example.com/i.png")
+    assert _normalize_icon_url("ftp://bad", "www.brandweerrooster.nl") is None
+    assert _extract_icon_url("/img/a.png", "www.brandweerrooster.nl") == (
+        "https://www.brandweerrooster.nl/img/a.png"
+    )
+
+    assert _select_active_interval("bad", FROZEN_NOW) == (None, None)  # type: ignore[arg-type]
+    assert _select_active_interval({"intervals": "bad"}, FROZEN_NOW) == (None, None)
+    assert _select_active_interval({"intervals": ["skip"]}, FROZEN_NOW) == (None, None)
+
+    skills = parse_skills(
+        ["skip", {"id": None}, {"id": 1, "name": "BV"}, {"id": 1}],
+        station_group_ids={10},
+    )
+    assert list(skills) == [1]
+    assert (
+        filter_station_availability_requirements(
+            ["skip", {"id": None}], station_group_ids={10}
+        )
+        == []
+    )
+    assert build_membership_name_lookup(["skip", {"id": None}], ["skip", {}]) == (
+        {},
+        {},
+    )
+    assert collect_unresolved_user_ids(["skip", {"user_id": 7}], []) == [7]
+
+    active_interval = {
+        "start_time": "2026-06-15T00:00:00+00:00",
+        "end_time": "2026-06-16T00:00:00+00:00",
+        "available_memberships": [123],
+    }
+    assert needs_membership_lookup([{"intervals": [active_interval]}], FROZEN_NOW)
+    skill_interval = {
+        "start_time": "2026-06-15T00:00:00+00:00",
+        "end_time": "2026-06-16T00:00:00+00:00",
+        "available_memberships": [],
+        "skill_statuses": [
+            "skip",
+            {"available_memberships": "bad"},
+            {"available_memberships": [{"id": 55}]},
+        ],
+    }
+    assert needs_membership_lookup([{"intervals": [skill_interval]}], FROZEN_NOW)
+    assert _parse_available_members("bad") == []
+    members = _parse_available_members([{}, {"id": 5}, {"id": 5}])
+    assert [m.name for m in members] == ["Member #5"]
+
+    statuses = _parse_skill_status_list(
+        ["skip", {"skill_id": None}, {"skill_id": 1}, {"skill_id": 1}],
+        checked=True,
+        skills={},
+        membership_names_by_id={},
+        user_names_by_id={},
+        host="www.brandweerrooster.nl",
+    )
+    assert len(statuses) == 1
+    assert _fallback_skills_from_requirement({}, None) == []
+    fallback = _fallback_skills_from_requirement(
+        {
+            "single_skill_availability_requirements": [
+                "skip",
+                {"skill_id": None},
+                {"skill_id": 2},
+                {"skill_id": 2},
+            ]
+        },
+        None,
+    )
+    assert len(fallback) == 1
+    assert (
+        parse_availability_requirement_schedule({"id": None}, None, FROZEN_NOW) is None
+    )
+    merged = parse_availability_requirement_schedule(
+        {"id": 7, "name": "Base"},
+        {
+            "intervals": [
+                {
+                    "start_time": "2026-06-15T00:00:00+00:00",
+                    "end_time": "2026-06-16T00:00:00+00:00",
+                    "availability_requirement": {"name": "Override"},
+                }
+            ]
+        },
+        FROZEN_NOW,
+    )
+    assert merged is not None
+    assert merged.name == "Override"

@@ -237,6 +237,21 @@ async def test_register_frontend_registers_static_path_and_module_once(
     assert hass.data[DOMAIN]["frontend_registered"] is True
 
 
+async def test_register_frontend_warns_when_card_file_missing(
+    hass: HomeAssistant,
+    tmp_path: Path,
+) -> None:
+    """Frontend registration exits cleanly if the JS bundle is missing."""
+    mock_http = MagicMock()
+    mock_http.async_register_static_paths = AsyncMock()
+    hass.http = mock_http
+    hass.data[DATA_EXTRA_MODULE_URL] = set()
+    missing = tmp_path / "missing-card.js"
+    with patch("custom_components.brandweerrooster.frontend.CARD_FILE_PATH", missing):
+        await async_register_frontend(hass)
+    mock_http.async_register_static_paths.assert_not_awaited()
+
+
 def test_manifest_declares_frontend_after_dependencies() -> None:
     """manifest.json and hacs.json declare combined branding and load order."""
     manifest = json.loads((INTEGRATION_DIR / "manifest.json").read_text("utf-8"))

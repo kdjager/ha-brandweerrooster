@@ -291,3 +291,23 @@ async def test_active_alert_early_finish_unavailable_and_unload(
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+def test_binary_sensor_none_data_and_default_icon() -> None:
+    """Binary sensor handles coordinator.data=None and falls back to default icon."""
+    from custom_components.brandweerrooster.binary_sensor import (  # noqa: PLC0415
+        BINARY_SENSOR_DESCRIPTIONS,
+        BrandweerroosterBinarySensor,
+    )
+
+    coordinator = MagicMock()
+    coordinator.config_entry.entry_id = "e1"
+    coordinator.config_entry.title = "Weesp"
+    coordinator.config_entry.data = {CONF_GROUP_ID: 10}
+    coordinator.data = None
+
+    sensor = BrandweerroosterBinarySensor(coordinator, BINARY_SENSOR_DESCRIPTIONS[0])
+    assert sensor._get_refresh_expiry() is None
+    assert sensor.is_on is None
+    assert sensor.extra_state_attributes is None
+    assert sensor.icon == BINARY_SENSOR_DESCRIPTIONS[0].icon

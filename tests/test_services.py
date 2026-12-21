@@ -6,13 +6,14 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import voluptuous as vol
 import yaml
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
@@ -439,3 +440,73 @@ def test_services_yaml_matches_strings_json() -> None:
         yaml_fields = set(service_spec["fields"].keys())
         strings_fields = set(strings["services"][service_name]["fields"].keys())
         assert yaml_fields == strings_fields
+
+
+def test_service_parser_edge_cases() -> None:
+    """Service input parsers handle bool/None/date/ISO strings and reject invalid."""
+    from custom_components.brandweerrooster.services import (  # noqa: PLC0415
+        _parse_available,
+        _parse_response_status,
+        _parse_stats_datetime,
+    )
+
+    assert _parse_available(True) is True  # noqa: FBT003
+    assert _parse_available(False) is False  # noqa: FBT003
+    assert _parse_available(None) is None
+    assert _parse_available(" clear ") is None
+    with pytest.raises(vol.Invalid):
+        _parse_available(123)
+
+    assert _parse_response_status("confirm") == "acknowledged"
+    assert _parse_response_status("decline") == "rejected"
+    with pytest.raises(vol.Invalid):
+        _parse_response_status("maybe")
+
+    naive_dt = datetime(2026, 6, 15, 10, 30)  # noqa: DTZ001
+    assert _parse_stats_datetime(naive_dt).tzinfo is not None
+    aware_dt = datetime(2026, 6, 15, 10, 30, tzinfo=UTC)
+    assert _parse_stats_datetime(aware_dt) == aware_dt
+
+    parsed_date_end = _parse_stats_datetime(date(2026, 6, 15), end_of_day=True)
+    assert (parsed_date_end.hour, parsed_date_end.minute) == (23, 59)
+
+    parsed_iso_naive = _parse_stats_datetime("2026-06-15T08:15:00")
+    assert parsed_iso_naive.tzinfo is not None
+    assert _parse_stats_datetime("2026-06-15T08:15:00+00:00").utcoffset() == timedelta()
+
+    with pytest.raises(vol.Invalid):
+        _parse_stats_datetime("2026-99-99")
+    with pytest.raises(vol.Invalid):
+        _parse_stats_datetime("not-a-date")
+    with pytest.raises(vol.Invalid):
+        _parse_stats_datetime(42)
+
+
+def test_resolve_target_entry_and_owns_incident_edge_cases(
+    hass: HomeAssistant,
+) -> None:
+    """_resolve_target_entry rejects missing/wrong-domain/unloaded/empty entries."""
+    from custom_components.brandweerrooster.services import (  # noqa: PLC0415
+        _entry_owns_incident,
+        _resolve_target_entry,
+    )
+
+    with pytest.raises(ServiceValidationError, match="No loaded"):
+        _resolve_target_entry(hass, None)
+
+    with pytest.raises(ServiceValidationError, match="not found"):
+        _resolve_target_entry(hass, "missing-id")
+
+    other_entry = MockConfigEntry(domain="other_domain", data={})
+    other_entry.add_to_hass(hass)
+    with pytest.raises(ServiceValidationError, match="not found"):
+        _resolve_target_entry(hass, other_entry.entry_id)
+
+    unloaded = _create_mock_entry()
+    unloaded.add_to_hass(hass)
+    with pytest.raises(ServiceValidationError, match="not loaded"):
+        _resolve_target_entry(hass, unloaded.entry_id)
+
+    fake_entry = MagicMock()
+    fake_entry.runtime_data.coordinator.data = None
+    assert _entry_owns_incident(fake_entry, 9001) is False

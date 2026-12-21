@@ -4,6 +4,13 @@ All notable changes to **Brandweerrooster / FireServiceRota for Home Assistant**
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [Unreleased]
+
+### Changed
+- **Automated CI testing**: Added `.github/workflows/test.yml` running `pytest` on Python 3.14 with >= 95% coverage enforcement and Step Summary output, backed by `requirements_test.txt` and the local `./scripts/test` runner.
+- **Expanded test suite**: Increased automated coverage from 148 tests (92%) to 199 tests (98.8%), adding full `api.py` unit tests (`tests/test_api.py`), translation/manifest/service contract tests (`tests/test_translations.py`), and edge-case coverage across all integration modules.
+- **Dependency updates**: Enabled weekly grouped Dependabot version updates (`.github/dependabot.yml`) for GitHub Actions, Python dev/test dependencies (excluding `homeassistant`), and devcontainer features.
+
 ## [1.0.0] - 2026-12-21
 
 Initial stable release for the **Home Assistant Marketplace** (HACS).

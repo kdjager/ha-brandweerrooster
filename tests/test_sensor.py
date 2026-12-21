@@ -242,3 +242,45 @@ async def test_sensor_updates_ws_dedup_and_truncation(
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+def test_sensor_none_data_and_station_helpers() -> None:
+    """Sensor classes and helpers handle missing data and above-buffer icon."""
+    from custom_components.brandweerrooster.const import (  # noqa: PLC0415
+        WARNING_LEVEL_ABOVE_BUFFER,
+    )
+    from custom_components.brandweerrooster.sensor import (  # noqa: PLC0415
+        SENSOR_DESCRIPTIONS,
+        BrandweerroosterRequirementSensor,
+        BrandweerroosterRequirementSkillSensor,
+        BrandweerroosterSensor,
+        _requirement_icon,
+        _station_location_value,
+    )
+
+    data = MagicMock()
+    data.station = None
+    assert _station_location_value(data) is None
+    data.station = {"name": None}
+    assert _station_location_value(data) is None
+    assert _requirement_icon(WARNING_LEVEL_ABOVE_BUFFER) == "mdi:shield-check"
+
+    coordinator = MagicMock()
+    coordinator.config_entry.entry_id = "e1"
+    coordinator.config_entry.title = "Weesp"
+    coordinator.config_entry.data = {CONF_GROUP_ID: 10}
+    coordinator.data = None
+
+    base = BrandweerroosterSensor(coordinator, SENSOR_DESCRIPTIONS[0])
+    assert base.native_value is None
+    assert base.extra_state_attributes is None
+
+    req_sensor = BrandweerroosterRequirementSensor(coordinator, 501, "TS")
+    assert req_sensor._requirement is None
+    assert req_sensor.extra_state_attributes is None
+
+    skill_sensor = BrandweerroosterRequirementSkillSensor(
+        coordinator, 501, "TS", 201, "BV"
+    )
+    assert skill_sensor._requirement_and_skill == (None, None)
+    assert skill_sensor.extra_state_attributes is None
