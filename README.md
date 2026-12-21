@@ -3,7 +3,7 @@
 [![HACS / Marketplace](https://img.shields.io/badge/HA%20Marketplace-Custom-41BDF5.svg)](https://github.com/hacs/integration)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Full-featured Home Assistant integration for **Brandweerrooster** (`www.brandweerrooster.nl`) and **FireServiceRota** (`www.fireservicerota.co.uk`) with real-time WebSocket incident alerts, station staffing breakdowns, availability controls, calendars, statistics, **5 bundled custom Lovelace cards**, and **4 bundled automation blueprints**.
+Full-featured Home Assistant integration for **Brandweerrooster** (`www.brandweerrooster.nl`) and **FireServiceRota** (`www.fireservicerota.co.uk`) with real-time WebSocket incident alerts, station crewing breakdowns, availability controls, calendars, statistics, **5 bundled custom Lovelace cards**, and **4 bundled automation blueprints**.
 
 Full **English** and **Dutch (Nederlands)** localization is built in across entities, config flows, repair issues, custom cards, and automation blueprints.
 
@@ -12,15 +12,15 @@ Full **English** and **Dutch (Nederlands)** localization is built in across enti
 ## Features
 
 - **Multi-host support**: Works with both **Brandweerrooster** (`www.brandweerrooster.nl`) and **FireServiceRota** (`www.fireservicerota.co.uk`) — even side by side in the same Home Assistant instance.
-- **Real-time ActionCable WebSocket alerts**: Instant push delivery for incoming station alerts with strict deduplication (ignoring follow-up attendance updates for the same incident ID).
+- **Real-time alerts**: Instant push delivery for incoming station alerts with strict deduplication (ignoring follow-up attendance updates for the same incident ID).
 - **Rich incident data**: Address, formatted location, GPS coordinates, distance from station, Google Maps link, assigned vehicles/tasks, radio channels, TTS audio URL, alert tone URL, and your response status.
-- **Personal availability management**: View current availability, schedule custom *From* / *To* exceptions, mark yourself available/unavailable, or clear exceptions.
+- **Personal availability management**: View current availability, schedule custom *From* / *To* exceptions, mark yourself available/unavailable.
 - **Confirm / decline attendance**: Respond directly from buttons, services, actionable notifications, or the active-alert Lovelace card.
-- **Current station availability**: Live readiness status per availability requirement and per skill (with available user names and automation-ready ENUM sensors).
+- **Current station availability**: Live crewing status per availability requirement and per skill (with available user names and automation-ready ENUM sensors).
 - **Incidents per task statistics**: Paginated, cached counting of station incident alerts per task (vehicle) over preset periods or custom date ranges via `brandweerrooster.get_incident_stats`.
 - **Calendars**: Separate **Duties** and **Availability** calendar entities with 14-day schedule lookahead.
 - **Device automation triggers**: Filter incident alert triggers directly by vehicle / task in the HA Automation UI.
-- **Dynamic SVG map markers**: Crisp station/incident/active-alert marker badges with station labels on Home Assistant's native `/map`.
+- **Dynamic SVG map markers**: Station / incident marker badges with station labels on Home Assistant's native `/map`.
 - **Diagnostics & Repair issues**: Redacted diagnostics download plus automatic, auto-clearing repair issues (with interactive fix flows) for WebSocket disconnects, API rate limits, repeated communication errors, and missing station GPS coordinates.
 - **5 bundled custom Lovelace cards** (auto-registered, zero manual resource setup required).
 - **4 bundled automation blueprints** (auto-installed and automatically localized to English or Dutch based on your HA language).

@@ -58,7 +58,7 @@ logger:
 - If a later page times out twice or the history limit is reached, the integration returns all collected incidents with `"truncated": true` so the card stays responsive. Try selecting a shorter period (`past_week`, `past_month`, or a custom date range).
 
 ### Duplicate alerts are ignored
-- This is intentional. The ActionCable WebSocket pushes the full incident payload again whenever colleagues confirm or decline attendance. The integration deduplicates by `incident_id` (keeping up to `500` seen IDs in memory) and only fires `brandweerrooster_incident` on the first appearance.
+- This is intentional. The WebSocket pushes the full incident payload again whenever colleagues confirm or decline attendance. The integration deduplicates by `incident_id` (keeping up to `500` seen IDs in memory) and only fires `brandweerrooster_incident` on the first appearance.
 
 ### WebSocket ignores an incident
 - Check debug logs for `Ignoring WebSocket incident ...`:
