@@ -164,6 +164,14 @@
         "all_station_alerts": "Altijd alle meldingen van de kazerne ontvangen",
         "alerted_only": "Alleen meldingen ontvangen waarvoor ik specifiek ben gealarmeerd"
       }
+    },
+    "incident_stats_preset": {
+      "options": {
+        "past_week": "Afgelopen week",
+        "past_month": "Afgelopen maand",
+        "current_year": "Huidig kalenderjaar",
+        "past_365_days": "Afgelopen 365 dagen"
+      }
     }
   },
   "services": {
@@ -250,6 +258,28 @@
         "announce": {
           "name": "Aankondigen (announce)",
           "description": "Speel af als spraakaankondiging wanneer ondersteund door de mediaspeler."
+        }
+      }
+    },
+    "get_incident_stats": {
+      "name": "Meldingsstatistieken ophalen",
+      "description": "Tel het aantal kazernemeldingen per taak (voertuig) voor een voorinstelling of aangepast datumbereik.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Kazerne",
+          "description": "Kazerne om statistieken voor op te halen (optioneel bij één kazerne)."
+        },
+        "preset": {
+          "name": "Periode-voorinstelling",
+          "description": "Snelle periodekeuze (wordt genegeerd als start_time of end_time is opgegeven)."
+        },
+        "start_time": {
+          "name": "Begindatum / -tijd",
+          "description": "Aangepaste begindatum (YYYY-MM-DD) of tijdstip."
+        },
+        "end_time": {
+          "name": "Einddatum / -tijd",
+          "description": "Aangepaste einddatum (YYYY-MM-DD) of tijdstip."
         }
       }
     }

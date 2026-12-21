@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
@@ -19,8 +20,10 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.util import dt as dt_util
 
 from .const import (
     ATTR_ANNOUNCE,
@@ -33,15 +36,18 @@ from .const import (
     ATTR_END_TIME,
     ATTR_IGNORE_SCHEDULE_WARNINGS,
     ATTR_INCIDENT_ID,
+    ATTR_PRESET,
     ATTR_START_TIME,
     ATTR_STATUS,
     DEFAULT_INCIDENT_RESPONSE_CHANNEL,
     DEFAULT_SCHEDULE_CHANNEL,
     DOMAIN,
     INCIDENT_RESPONSE_CHANNELS,
+    INCIDENT_STATS_PRESETS,
     RESPONSE_STATUS_ACKNOWLEDGED,
     RESPONSE_STATUS_REJECTED,
     SCHEDULE_CHANNELS,
+    SERVICE_GET_INCIDENT_STATS,
     SERVICE_PLAY_INCIDENT_TTS,
     SERVICE_RESPOND_TO_INCIDENT,
     SERVICE_SET_AVAILABILITY,
@@ -110,12 +116,71 @@ SERVICE_RESPOND_TO_INCIDENT_SCHEMA = vol.Schema(
     }
 )
 
+
+def _parse_stats_datetime(value: Any, *, end_of_day: bool = False) -> datetime:
+    """Parse a datetime or YYYY-MM-DD date string for incident stats filtering."""
+    local_tz = dt_util.get_default_time_zone()
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=local_tz)
+    if isinstance(value, date):
+        hour, minute, second = (23, 59, 59) if end_of_day else (0, 0, 0)
+        return datetime(
+            value.year,
+            value.month,
+            value.day,
+            hour,
+            minute,
+            second,
+            tzinfo=local_tz,
+        )
+    if isinstance(value, str):
+        text = value.strip()
+        if len(text) == 10 and text[4] == "-" and text[7] == "-":  # noqa: PLR2004
+            try:
+                parsed_date = date.fromisoformat(text)
+            except ValueError as err:
+                msg = f"Invalid date value: {value!r}"
+                raise vol.Invalid(msg) from err
+            hour, minute, second = (23, 59, 59) if end_of_day else (0, 0, 0)
+            return datetime(
+                parsed_date.year,
+                parsed_date.month,
+                parsed_date.day,
+                hour,
+                minute,
+                second,
+                tzinfo=local_tz,
+            )
+        parsed_dt = dt_util.parse_datetime(text)
+        if parsed_dt is not None:
+            return (
+                parsed_dt
+                if parsed_dt.tzinfo is not None
+                else parsed_dt.replace(tzinfo=local_tz)
+            )
+    msg = f"Invalid datetime value: {value!r}"
+    raise vol.Invalid(msg)
+
+
 SERVICE_PLAY_INCIDENT_TTS_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_ENTITY_ID): cv.entity_ids,
         vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
         vol.Optional(ATTR_INCIDENT_ID): cv.positive_int,
         vol.Optional(ATTR_ANNOUNCE, default=True): cv.boolean,
+    }
+)
+
+SERVICE_GET_INCIDENT_STATS_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Optional(ATTR_PRESET): vol.In(INCIDENT_STATS_PRESETS),
+        vol.Optional(ATTR_START_TIME): lambda val: _parse_stats_datetime(
+            val, end_of_day=False
+        ),
+        vol.Optional(ATTR_END_TIME): lambda val: _parse_stats_datetime(
+            val, end_of_day=True
+        ),
     }
 )
 
@@ -263,4 +328,25 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             SERVICE_PLAY_INCIDENT_TTS,
             _handle_play_incident_tts,
             schema=SERVICE_PLAY_INCIDENT_TTS_SCHEMA,
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_GET_INCIDENT_STATS):
+
+        async def _handle_get_incident_stats(call: ServiceCall) -> dict[str, Any]:
+            entry = _resolve_target_entry(
+                hass,
+                call.data.get(ATTR_CONFIG_ENTRY_ID),
+            )
+            return await entry.runtime_data.coordinator.async_get_incident_stats(
+                preset=call.data.get(ATTR_PRESET),
+                start_time=call.data.get(ATTR_START_TIME),
+                end_time=call.data.get(ATTR_END_TIME),
+            )
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_GET_INCIDENT_STATS,
+            _handle_get_incident_stats,
+            schema=SERVICE_GET_INCIDENT_STATS_SCHEMA,
+            supports_response=SupportsResponse.ONLY,
         )

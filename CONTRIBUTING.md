@@ -1,4 +1,4 @@
-# Contribution guidelines
+# Contribution Guidelines
 
 Contributing to this project should be as easy and transparent as possible, whether it's:
 
@@ -7,55 +7,52 @@ Contributing to this project should be as easy and transparent as possible, whet
 - Submitting a fix
 - Proposing new features
 
-## Github is used for everything
+## GitHub Workflow
 
-Github is used to host code, to track issues and feature requests, as well as accept pull requests.
+GitHub is used to host code, track issues and feature requests, and accept pull requests.
 
-Pull requests are the best way to propose changes to the codebase.
+1. Fork the repository and create your branch from `main`.
+2. Update the documentation in `README.md` / `docs/` when behavior or options change.
+3. Keep `custom_components/brandweerrooster/strings.json`, `translations/en.json`, and `translations/nl.json` in exact key parity.
+4. Make sure formatting, linting, and tests pass (see below).
+5. Open a pull request!
 
-1. Fork the repo and create your branch from `main`.
-2. If you've changed something, update the documentation.
-3. Make sure your code lints (using `scripts/lint`).
-4. Test you contribution.
-5. Issue that pull request!
+See [docs/architecture.md](docs/architecture.md) for the module map, data flow, and API v2 endpoints.
 
-## Any contributions you make will be under the MIT Software License
+## Reporting Bugs
 
-In short, when you submit code changes, your submissions are understood to be under the same [MIT License](http://choosealicense.com/licenses/mit/) that covers the project. Feel free to contact the maintainers if that's a concern.
+Open a bug report via [GitHub Issues](https://github.com/kdjager/ha-brandweerrooster/issues) and include:
 
-## Report bugs using Github's [issues](../../issues)
+- A clear summary and steps to reproduce
+- Expected vs. actual behavior
+- Your Home Assistant version, integration version, and host (`www.brandweerrooster.nl` or `www.fireservicerota.co.uk`)
+- Relevant debug log lines and your redacted **Diagnostics** JSON (see [docs/troubleshooting.md](docs/troubleshooting.md))
 
-GitHub issues are used to track public bugs.
-Report a bug by [opening a new issue](../../issues/new/choose); it's that easy!
+## Coding Style & Validation
 
-## Write bug reports with detail, background, and sample code
+This repository uses [Ruff](https://docs.astral.sh/ruff/) with strict rules (`select = ["ALL"]` in `.ruff.toml`, max line length 88):
 
-**Great Bug Reports** tend to have:
+```bash
+python3 -m ruff format . --check
+python3 -m ruff check .
+```
 
-- A quick summary and/or background
-- Steps to reproduce
-  - Be specific!
-  - Give sample code if you can.
-- What you expected would happen
-- What actually happens
-- Notes (possibly including why you think this might be happening, or stuff you tried that didn't work)
+## Testing
 
-People *love* thorough bug reports. I'm not even kidding.
+Run the full test suite with `pytest`:
 
-## Use a Consistent Coding Style
+```bash
+pytest -v
+```
 
-Use [ruff](https://github.com/ambv/black) to make sure the code follows the style.
+### Dev Container
 
-## Test your code modification
+A VS Code dev container is included with a standalone Home Assistant instance configured via [`config/configuration.yaml`](config/configuration.yaml). Start Home Assistant inside the container with:
 
-This custom component is based on [integration_blueprint template](https://github.com/ludeeus/integration_blueprint).
-
-It comes with development environment in a container, easy to launch
-if you use Visual Studio Code. With this container you will have a stand alone
-Home Assistant instance running and already configured with the included
-[`configuration.yaml`](./config/configuration.yaml)
-file.
+```bash
+hass -c config
+```
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under its MIT License.
+By contributing, you agree that your contributions will be licensed under the [MIT License](LICENSE).

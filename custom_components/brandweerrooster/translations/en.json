@@ -164,6 +164,14 @@
         "all_station_alerts": "Always receive all alerts from the station",
         "alerted_only": "Receive only those alerts for which I have been specifically alerted"
       }
+    },
+    "incident_stats_preset": {
+      "options": {
+        "past_week": "Past week",
+        "past_month": "Past month",
+        "current_year": "Current calendar year",
+        "past_365_days": "Past 365 days"
+      }
     }
   },
   "services": {
@@ -250,6 +258,28 @@
         "announce": {
           "name": "Announce",
           "description": "Play as a spoken announcement overlay when supported by the media player."
+        }
+      }
+    },
+    "get_incident_stats": {
+      "name": "Get incident statistics",
+      "description": "Count station incident alerts per task (vehicle) for a preset or custom date range.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Station",
+          "description": "Station entry to calculate statistics for (optional when only one station is configured)."
+        },
+        "preset": {
+          "name": "Period preset",
+          "description": "Quick date range preset (ignored when start_time or end_time is specified)."
+        },
+        "start_time": {
+          "name": "Start date / time",
+          "description": "Custom start date (YYYY-MM-DD) or timestamp."
+        },
+        "end_time": {
+          "name": "End date / time",
+          "description": "Custom end date (YYYY-MM-DD) or timestamp."
         }
       }
     }

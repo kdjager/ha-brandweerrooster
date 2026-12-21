@@ -463,12 +463,15 @@ class BrandweerroosterApiClient:
         self,
         page: int = 1,
         per_page: int = 10,
+        *,
+        request_timeout: float | None = None,
     ) -> list[dict[str, Any]]:
         """Get recent and active incidents."""
         params = urlencode({"page": page, "per_page": per_page})
         return await self._api_wrapper(
             method="GET",
             endpoint=f"/incidents?{params}",
+            request_timeout=10 if request_timeout is None else request_timeout,
         )
 
     async def async_get_membership_schedule(
@@ -557,6 +560,7 @@ class BrandweerroosterApiClient:
         data: dict[str, Any] | None = None,
         *,
         retry_on_auth_error: bool = True,
+        request_timeout: float = 10,
     ) -> Any:
         """Execute an authenticated request against the Brandweerrooster API."""
         await self._ensure_valid_token()
@@ -568,7 +572,7 @@ class BrandweerroosterApiClient:
         }
 
         try:
-            async with asyncio.timeout(10):
+            async with asyncio.timeout(request_timeout):
                 response = await self._session.request(
                     method=method,
                     url=url,
@@ -582,6 +586,7 @@ class BrandweerroosterApiClient:
                         endpoint=endpoint,
                         data=data,
                         retry_on_auth_error=False,
+                        request_timeout=request_timeout,
                     )
 
                 if response.status == HTTPStatus.UNPROCESSABLE_ENTITY:

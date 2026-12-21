@@ -168,6 +168,34 @@ def test_station_availability_card_definitions_present_in_bundle() -> None:
     assert "levelPill" not in content
 
 
+def test_incident_stats_card_definitions_present_in_bundle() -> None:
+    """The bundled ES module defines the incidents-per-task card and editor."""
+    content = CARD_FILE_PATH.read_text(encoding="utf-8")
+    for token in (
+        "brandweerrooster-incident-stats-card",
+        "brandweerrooster-incident-stats-card-editor",
+        "Brandweerrooster Incidents per Task",
+        "get_incident_stats",
+        "return_response: true",
+        "past_week",
+        "past_month",
+        "current_year",
+        "past_365_days",
+        "show_zero_tasks",
+        "flip-board",
+        "flip-digits",
+        "flip-tile",
+        "flip-drop",
+    ):
+        assert token in content
+    assert "show_percentages" not in content
+    assert "presetPills" not in content
+
+    stripped = _strip_js_comments_and_strings(content)
+    assert stripped.count("{") == stripped.count("}")
+    assert stripped.count("(") == stripped.count(")")
+
+
 async def test_register_frontend_skips_when_http_or_frontend_missing(
     hass: HomeAssistant,
 ) -> None:

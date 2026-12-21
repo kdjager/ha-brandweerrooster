@@ -26,6 +26,7 @@ from homeassistant.util import dt as dt_util
 
 from .api import (
     BrandweerroosterApiClientAuthenticationError,
+    BrandweerroosterApiClientCommunicationError,
     BrandweerroosterApiClientError,
     BrandweerroosterApiClientRateLimitError,
     BrandweerroosterApiClientValidationError,
@@ -53,6 +54,10 @@ from .const import (
     DOMAIN,
     EVENT_INCIDENT,
     INACTIVE_INCIDENT_STATES,
+    INCIDENT_STATS_CACHE_TTL_SECONDS,
+    INCIDENT_STATS_MAX_PAGES,
+    INCIDENT_STATS_PER_PAGE,
+    INCIDENT_STATS_REQUEST_TIMEOUT,
     INCIDENT_TYPE_ALERT,
     LOGGER,
     MAX_SCAN_INTERVAL_MINUTES,
@@ -70,6 +75,11 @@ from .data import (
     BrandweerroosterIncident,
     BrandweerroosterSkill,
     BrandweerroosterTask,
+)
+from .incident_stats import (
+    aggregate_incidents_by_task,
+    page_is_older_than,
+    resolve_stats_date_range,
 )
 from .repairs import (
     ISSUE_API_COMMUNICATION_ERROR,
@@ -995,6 +1005,12 @@ class BrandweerroosterDataUpdateCoordinator(
         self._schedule_range_inflight: dict[
             tuple[str, str], asyncio.Task[list[dict[str, Any]]]
         ] = {}
+        self._incident_stats_cache: dict[
+            tuple[str, str], tuple[float, dict[str, Any]]
+        ] = {}
+        self._incident_stats_inflight: dict[
+            tuple[str, str], asyncio.Task[dict[str, Any]]
+        ] = {}
         self._consecutive_comm_errors = 0
 
     def _clear_connection_issues(self) -> None:
@@ -1236,6 +1252,7 @@ class BrandweerroosterDataUpdateCoordinator(
                 return False
 
         self._mark_incident_seen(incident.incident_id)
+        self._incident_stats_cache.clear()
 
         if not enriched_via_rest:
             raw_incident, incident, _ = await self._async_enrich_ws_incident(
@@ -1740,9 +1757,144 @@ class BrandweerroosterDataUpdateCoordinator(
                 parsed_by_id[parsed.requirement_id] = parsed
         return parsed_by_id
 
+    async def _async_fetch_incidents_page(self, page: int) -> Any:
+        """Fetch one incidents page with a single retry on transient comm errors."""
+        try:
+            return await self.client.async_get_incidents(
+                page=page,
+                per_page=INCIDENT_STATS_PER_PAGE,
+                request_timeout=INCIDENT_STATS_REQUEST_TIMEOUT,
+            )
+        except BrandweerroosterApiClientCommunicationError as exception:
+            LOGGER.debug(
+                "Retrying incidents stats page %s after transient error: %s",
+                page,
+                exception,
+            )
+            await asyncio.sleep(0.5)
+            return await self.client.async_get_incidents(
+                page=page,
+                per_page=INCIDENT_STATS_PER_PAGE,
+                request_timeout=INCIDENT_STATS_REQUEST_TIMEOUT,
+            )
+
+    async def _async_collect_incidents_since(
+        self,
+        start_utc: datetime,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Paginate /incidents until start_utc, EOF, or INCIDENT_STATS_MAX_PAGES."""
+        collected: list[dict[str, Any]] = []
+        seen_ids: set[int] = set()
+        effective_page_size = INCIDENT_STATS_PER_PAGE
+
+        for page in range(1, INCIDENT_STATS_MAX_PAGES + 1):
+            try:
+                raw_page = await self._async_fetch_incidents_page(page)
+            except BrandweerroosterApiClientCommunicationError as exception:
+                if collected:
+                    LOGGER.warning(
+                        "Stopping incident stats pagination at page %s after error "
+                        "(returning %s collected incidents): %s",
+                        page,
+                        len(collected),
+                        exception,
+                    )
+                    return collected, True
+                self._raise_action_error(exception, "fetching incident statistics")
+            except BrandweerroosterApiClientError as exception:
+                self._raise_action_error(exception, "fetching incident statistics")
+
+            page_items = _extract_list(raw_page, "incidents")
+            if not page_items:
+                return collected, False
+            if page == 1 and len(page_items) in {20, 25, 50, 100}:
+                effective_page_size = len(page_items)
+
+            new_items = 0
+            for item in page_items:
+                item_id = _parse_optional_int(item.get("id"))
+                if item_id is not None and item_id in seen_ids:
+                    continue
+                if item_id is not None:
+                    seen_ids.add(item_id)
+                collected.append(item)
+                new_items += 1
+
+            if new_items == 0 or page_is_older_than(page_items, start_utc):
+                return collected, False
+            if len(page_items) < effective_page_size:
+                return collected, False
+
+        return collected, True
+
+    async def async_get_incident_stats(
+        self,
+        *,
+        preset: str | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Fetch paginated incidents and aggregate counts per task for a range."""
+        start_local, end_local, resolved_preset = resolve_stats_date_range(
+            dt_util.now(),
+            preset=preset,
+            start_time=start_time,
+            end_time=end_time,
+        )
+        cache_key = (
+            start_local.replace(second=0, microsecond=0).isoformat(),
+            end_local.replace(second=0, microsecond=0).isoformat(),
+        )
+        cached = self._incident_stats_cache.get(cache_key)
+        if cached is not None:
+            cached_at, payload = cached
+            if (time.monotonic() - cached_at) < INCIDENT_STATS_CACHE_TTL_SECONDS:
+                return {**payload, "preset": resolved_preset}
+
+        existing_task = self._incident_stats_inflight.get(cache_key)
+        if existing_task is not None:
+            payload = await asyncio.shield(existing_task)
+            return {**payload, "preset": resolved_preset}
+
+        start_utc = start_local.astimezone(UTC)
+        group_id = int(self.config_entry.data[CONF_GROUP_ID])
+        station_group_ids = (
+            self.data.station_group_ids
+            if (self.data is not None and self.data.station_group_ids)
+            else frozenset({group_id})
+        )
+        tasks = self.data.tasks if self.data is not None else {}
+        station_name = str(
+            self.config_entry.data.get(CONF_STATION_NAME, self.config_entry.title)
+        )
+
+        async def _fetch_stats() -> dict[str, Any]:
+            collected, truncated = await self._async_collect_incidents_since(start_utc)
+            result = aggregate_incidents_by_task(
+                collected,
+                start_time=start_local,
+                end_time=end_local,
+                station_group_ids=station_group_ids,
+                tasks=tasks,
+                truncated=truncated,
+            )
+            result["entry_id"] = self.config_entry.entry_id
+            result["station_name"] = station_name
+            result["preset"] = resolved_preset
+            self._incident_stats_cache[cache_key] = (time.monotonic(), result)
+            return result
+
+        task = asyncio.create_task(_fetch_stats())
+        self._incident_stats_inflight[cache_key] = task
+        try:
+            return await task
+        finally:
+            self._incident_stats_inflight.pop(cache_key, None)
+
     async def _async_update_data(self) -> BrandweerroosterCoordinatorData:
         """Update data via the Brandweerrooster API client."""
         self._schedule_range_cache.clear()
+        self._incident_stats_cache.clear()
         membership_id = int(self.config_entry.data[CONF_MEMBERSHIP_ID])
         user_id = _parse_optional_int(self.config_entry.data.get(CONF_USER_ID))
         group_id = int(self.config_entry.data[CONF_GROUP_ID])

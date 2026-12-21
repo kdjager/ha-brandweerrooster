@@ -5,14 +5,21 @@
     "frontend",
     "http"
   ],
+  "categories": [
+    "messaging_notifications.push_notifications",
+    "productivity_information.calendars_todos"
+  ],
   "codeowners": [
     "@kdjager"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
   "documentation": "https://github.com/kdjager/ha-brandweerrooster",
   "integration_type": "service",
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/kdjager/ha-brandweerrooster/issues",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "1.0.0"
 }

@@ -41,7 +41,7 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
         LOGGER.warning("Brandweerrooster card file missing at %s", CARD_FILE_PATH)
         return
 
-    version = "0.1.0"
+    version = "1.0.0"
     with suppress(IntegrationNotLoaded, KeyError):
         integration = async_get_loaded_integration(hass, DOMAIN)
         if integration.version:

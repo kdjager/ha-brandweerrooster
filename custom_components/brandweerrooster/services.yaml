@@ -119,3 +119,30 @@ play_incident_tts:
       default: true
       selector:
         boolean:
+
+get_incident_stats:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: brandweerrooster
+    preset:
+      required: false
+      example: "current_year"
+      selector:
+        select:
+          options:
+            - "past_week"
+            - "past_month"
+            - "current_year"
+            - "past_365_days"
+          translation_key: incident_stats_preset
+    start_time:
+      required: false
+      selector:
+        datetime:
+    end_time:
+      required: false
+      selector:
+        datetime:

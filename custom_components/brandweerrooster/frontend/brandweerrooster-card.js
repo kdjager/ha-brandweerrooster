@@ -13,6 +13,8 @@ const STATION_AVAILABILITY_CARD_TAG =
   "brandweerrooster-station-availability-card";
 const STATION_AVAILABILITY_EDITOR_TAG =
   "brandweerrooster-station-availability-card-editor";
+const INCIDENT_STATS_CARD_TAG = "brandweerrooster-incident-stats-card";
+const INCIDENT_STATS_EDITOR_TAG = "brandweerrooster-incident-stats-card-editor";
 const OSRM_ROUTE_BASE = "https://router.project-osrm.org/route/v1/driving";
 
 const STRINGS = {
@@ -92,6 +94,29 @@ const STRINGS = {
     editorShowSelector: "Show requirement selector on card",
     editorShowMemberNames: "Show available user names",
     editorShowUncheckedSkills: "Show unchecked skills",
+    incidentStatsDefaultTitle: "Incidents per task",
+    presetPastWeek: "Past week",
+    presetPastMonth: "Past month",
+    presetCurrentYear: "This year",
+    presetPast365Days: "Past 365 days",
+    presetCustom: "Custom",
+    statsApply: "Apply",
+    statsRefresh: "Refresh",
+    statsLoading: "Loading...",
+    statsIncidentSingular: "incident",
+    statsIncidentPlural: "incidents",
+    statsEmpty: "No incidents in this period.",
+    statsOtherTask: "Other / no task",
+    statsInvalidRange:
+      "Invalid date range (To must be on or after From).",
+    statsTruncated:
+      "Showing most recent incidents (history limit reached).",
+    statsError: "Could not load incident statistics.",
+    editorDefaultPreset: "Default date range",
+    editorStartDate: "Start date (custom)",
+    editorEndDate: "End date (custom)",
+    editorShowZeroTasks: "Show tasks with 0 incidents",
+    statsTotalLabel: "Total",
   },
   nl: {
     defaultTitle: "Brandweerrooster",
@@ -170,6 +195,29 @@ const STRINGS = {
     editorShowSelector: "Keuzemenu op kaart tonen",
     editorShowMemberNames: "Namen van beschikbare gebruikers tonen",
     editorShowUncheckedSkills: "Niet-gecontroleerde functies tonen",
+    incidentStatsDefaultTitle: "Meldingen per taak",
+    presetPastWeek: "Afgelopen week",
+    presetPastMonth: "Afgelopen maand",
+    presetCurrentYear: "Dit jaar",
+    presetPast365Days: "Afgelopen 365 dagen",
+    presetCustom: "Aangepast",
+    statsApply: "Toepassen",
+    statsRefresh: "Verversen",
+    statsLoading: "Laden...",
+    statsIncidentSingular: "melding",
+    statsIncidentPlural: "meldingen",
+    statsEmpty: "Geen meldingen in deze periode.",
+    statsOtherTask: "Overig / geen taak",
+    statsInvalidRange:
+      "Ongeldig datumbereik (Tot moet op of na Vanaf liggen).",
+    statsTruncated:
+      "Toont de meest recente meldingen (geschiedenislimiet bereikt).",
+    statsError: "Kan meldingsstatistieken niet laden.",
+    editorDefaultPreset: "Standaard periode",
+    editorStartDate: "Begindatum (aangepast)",
+    editorEndDate: "Einddatum (aangepast)",
+    editorShowZeroTasks: "Taken met 0 meldingen tonen",
+    statsTotalLabel: "Totaal",
   },
 };
 
@@ -3829,6 +3877,770 @@ class BrandweerroosterStationAvailabilityCardEditor extends HTMLElement {
   }
 }
 
+const INCIDENT_STATS_STYLES = `
+  .stats-refresh-btn {
+    flex-shrink: 0;
+    border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.35));
+    background: var(--card-background-color, #fff);
+    color: var(--primary-text-color);
+    border-radius: 999px;
+    padding: 4px 12px;
+    min-height: 28px;
+    font-size: 0.78rem;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .stats-refresh-btn:hover {
+    border-color: var(--primary-color, #03a9f4);
+  }
+  .flip-board {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .flip-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 0;
+  }
+  .flip-row + .flip-row {
+    border-top: 1px solid var(--divider-color, rgba(127, 127, 127, 0.2));
+    padding-top: 10px;
+  }
+  .flip-row.is-total {
+    border-top: 2px solid var(--divider-color, rgba(127, 127, 127, 0.35));
+    padding-top: 11px;
+    margin-top: 2px;
+  }
+  .flip-label {
+    font-size: 0.92rem;
+    font-weight: 500;
+    color: var(--primary-text-color);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .flip-row.is-other .flip-label {
+    color: var(--secondary-text-color);
+  }
+  .flip-row.is-total .flip-label {
+    font-weight: 700;
+    color: var(--primary-text-color);
+  }
+  .flip-digits {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    perspective: 240px;
+  }
+  @keyframes flip-drop {
+    0% {
+      transform: rotateX(-85deg);
+      filter: brightness(1.35);
+    }
+    55% {
+      transform: rotateX(12deg);
+      filter: brightness(0.95);
+    }
+    100% {
+      transform: rotateX(0deg);
+      filter: brightness(1);
+    }
+  }
+  .flip-tile {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 38px;
+    border-radius: 5px;
+    background: linear-gradient(180deg, #272b33 0%, #22262d 49%, #14161a 51%, #191c22 100%);
+    color: #ffffff;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.4rem;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    transform-origin: center center;
+  }
+  .flip-tile::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 1px;
+    background: rgba(0, 0, 0, 0.72);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
+    pointer-events: none;
+  }
+  .flip-tile::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(50% - 3px);
+    height: 6px;
+    background:
+      linear-gradient(#0b0c0e, #0b0c0e) left center / 2px 6px no-repeat,
+      linear-gradient(#0b0c0e, #0b0c0e) right center / 2px 6px no-repeat;
+    pointer-events: none;
+  }
+  .flip-tile.is-leading {
+    color: rgba(255, 255, 255, 0.28);
+  }
+  .flip-tile.is-flipping {
+    animation: flip-drop 380ms cubic-bezier(0.22, 0.61, 0.36, 1) backwards;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .flip-tile.is-flipping {
+      animation: none;
+    }
+  }
+  .stats-note {
+    font-size: 0.78rem;
+    color: var(--secondary-text-color);
+  }
+  .stats-error {
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-size: 0.84rem;
+    background: color-mix(in srgb, var(--error-color, #db4437) 14%, transparent);
+    color: var(--error-color, #c62828);
+  }
+`;
+
+const STATS_PRESET_OPTIONS = [
+  "past_week",
+  "past_month",
+  "current_year",
+  "past_365_days",
+  "custom",
+];
+
+function formatDateInputValue(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function formatStatsDateLabel(isoString, locale) {
+  if (!isoString) {
+    return "";
+  }
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) {
+    return String(isoString);
+  }
+  return date.toLocaleDateString(locale || undefined, {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
+
+function getStatsPresetLabel(preset, t) {
+  switch (preset) {
+    case "past_week":
+      return t.presetPastWeek;
+    case "past_month":
+      return t.presetPastMonth;
+    case "current_year":
+      return t.presetCurrentYear;
+    case "past_365_days":
+      return t.presetPast365Days;
+    default:
+      return t.presetCustom;
+  }
+}
+
+class BrandweerroosterIncidentStatsCard extends HTMLElement {
+  static getConfigElement() {
+    return document.createElement(INCIDENT_STATS_EDITOR_TAG);
+  }
+
+  static getStubConfig() {
+    return {
+      default_preset: "current_year",
+      show_zero_tasks: false,
+    };
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._domReady = false;
+    this._refs = {};
+    this._activePreset = "current_year";
+    this._customStart = "";
+    this._customEnd = "";
+    this._stats = null;
+    this._prevCounts = new Map();
+    this._loading = false;
+    this._error = null;
+    this._fetchSeq = 0;
+    this._lastEntryId = null;
+    this._lastIncidentSig = null;
+    this._hasLoadedOnce = false;
+  }
+
+  setConfig(config) {
+    const prevPreset = this._config?.default_preset || "current_year";
+    const prevStart = this._config?.start_date || "";
+    const prevEnd = this._config?.end_date || "";
+
+    this._config = {
+      default_preset: "current_year",
+      show_zero_tasks: false,
+      ...(config || {}),
+    };
+
+    const nextPreset = STATS_PRESET_OPTIONS.includes(this._config.default_preset)
+      ? this._config.default_preset
+      : "current_year";
+    const nextStart = this._config.start_date || "";
+    const nextEnd = this._config.end_date || "";
+
+    if (
+      !this._hasLoadedOnce ||
+      prevPreset !== nextPreset ||
+      prevStart !== nextStart ||
+      prevEnd !== nextEnd
+    ) {
+      this._activePreset = nextPreset;
+      const now = new Date();
+      const monthAgo = new Date(now.getTime() - 30 * 24 * 3600 * 1000);
+      this._customStart = nextStart || formatDateInputValue(monthAgo);
+      this._customEnd = nextEnd || formatDateInputValue(now);
+      this._hasLoadedOnce = false;
+    }
+
+    this._ensureDom();
+    this._render();
+    this._maybeFetchStats(true);
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._ensureDom();
+    const station = resolveTargetStation(this._hass, this._config);
+    const entryId = station?.configEntryId || null;
+    const latestEntity = station?.latestIncidentEntityId
+      ? this._hass.states[station.latestIncidentEntityId]
+      : null;
+    const incidentSig = latestEntity
+      ? `${latestEntity.state}|${latestEntity.attributes?.incident_id || ""}`
+      : "";
+
+    const entryChanged = entryId !== this._lastEntryId;
+    const incidentChanged =
+      this._hasLoadedOnce &&
+      this._lastIncidentSig !== null &&
+      incidentSig !== this._lastIncidentSig;
+
+    this._lastEntryId = entryId;
+    this._lastIncidentSig = incidentSig;
+
+    this._render();
+    if (entryChanged || incidentChanged || !this._hasLoadedOnce) {
+      this._maybeFetchStats(entryChanged || incidentChanged);
+    }
+  }
+
+  getCardSize() {
+    return 4;
+  }
+
+  _ensureDom() {
+    if (this._domReady) {
+      return;
+    }
+    this._domReady = true;
+
+    const style = document.createElement("style");
+    style.textContent = CARD_STYLES + INCIDENT_STATS_STYLES;
+
+    const card = document.createElement("ha-card");
+    card.innerHTML = `
+      <div class="header">
+        <div class="title-wrap">
+          <h2 class="title" data-ref="title"></h2>
+          <div class="subtitle" data-ref="subtitle"></div>
+        </div>
+        <button type="button" class="stats-refresh-btn" data-ref="refreshBtn"></button>
+      </div>
+      <div class="empty-state hidden" data-ref="emptyState"></div>
+      <div class="stats-error hidden" data-ref="errorBox"></div>
+      <div class="stats-note hidden" data-ref="statusNote"></div>
+      <div class="flip-board hidden" data-ref="statsBoard"></div>
+      <div class="stats-note hidden" data-ref="truncatedNote"></div>
+    `;
+
+    this.shadowRoot.append(style, card);
+    for (const el of card.querySelectorAll("[data-ref]")) {
+      this._refs[el.dataset.ref] = el;
+    }
+
+    this._refs.refreshBtn.addEventListener("click", () => {
+      this._fetchStats();
+    });
+  }
+
+  _maybeFetchStats(force) {
+    if (!this._hass || !this._domReady) {
+      return;
+    }
+    const station = resolveTargetStation(this._hass, this._config);
+    if (!station) {
+      return;
+    }
+    if (force || !this._hasLoadedOnce) {
+      this._fetchStats();
+    }
+  }
+
+  async _fetchStats() {
+    if (!this._hass) {
+      return;
+    }
+    const t = getStrings(this._hass);
+    const station = resolveTargetStation(this._hass, this._config);
+    if (!station) {
+      return;
+    }
+
+    const serviceData = {};
+    if (station.configEntryId) {
+      serviceData.config_entry_id = station.configEntryId;
+    }
+
+    if (this._activePreset === "custom") {
+      if (
+        !this._customStart ||
+        !this._customEnd ||
+        this._customEnd < this._customStart
+      ) {
+        this._error = t.statsInvalidRange;
+        this._loading = false;
+        this._render();
+        return;
+      }
+      serviceData.start_time = this._customStart;
+      serviceData.end_time = this._customEnd;
+    } else {
+      serviceData.preset = this._activePreset;
+    }
+
+    this._hasLoadedOnce = true;
+    const seq = ++this._fetchSeq;
+    this._loading = true;
+    this._error = null;
+    this._render();
+
+    try {
+      const resp = await this._hass.callWS({
+        type: "call_service",
+        domain: DOMAIN,
+        service: "get_incident_stats",
+        service_data: serviceData,
+        return_response: true,
+      });
+      if (seq !== this._fetchSeq) {
+        return;
+      }
+      this._stats = resp?.response || resp || null;
+    } catch (err) {
+      if (seq !== this._fetchSeq) {
+        return;
+      }
+      this._error = err?.message || t.statsError;
+    } finally {
+      if (seq === this._fetchSeq) {
+        this._loading = false;
+        this._render();
+      }
+    }
+  }
+
+  _buildFlipDigits(count, digitWidth, rowKey) {
+    const num = Math.max(0, Math.floor(Number(count) || 0));
+    const padded = String(num).padStart(digitWidth, "0");
+    const prevPadded = this._prevCounts.get(rowKey);
+    const wrap = document.createElement("div");
+    wrap.className = "flip-digits";
+    wrap.setAttribute("aria-label", String(num));
+
+    let seenNonZero = false;
+    for (let i = 0; i < padded.length; i++) {
+      const ch = padded[i];
+      const isLast = i === padded.length - 1;
+      if (ch !== "0") {
+        seenNonZero = true;
+      }
+      const isLeading = !seenNonZero && !isLast;
+      const tile = document.createElement("span");
+      tile.className = isLeading ? "flip-tile is-leading" : "flip-tile";
+      tile.textContent = ch;
+      const changed =
+        !prevPadded || prevPadded.length !== padded.length || prevPadded[i] !== ch;
+      if (changed) {
+        tile.classList.add("is-flipping");
+        tile.style.animationDelay = `${i * 45}ms`;
+      }
+      wrap.appendChild(tile);
+    }
+    this._prevCounts.set(rowKey, padded);
+    return wrap;
+  }
+
+  _renderFlipRow(label, count, digitWidth, rowKey, modifier) {
+    const row = document.createElement("div");
+    row.className = modifier ? `flip-row ${modifier}` : "flip-row";
+
+    const labelEl = document.createElement("span");
+    labelEl.className = "flip-label";
+    labelEl.textContent = label;
+
+    row.append(labelEl, this._buildFlipDigits(count, digitWidth, rowKey));
+    return row;
+  }
+
+  _render() {
+    if (!this._domReady || !this._hass) {
+      return;
+    }
+    const t = getStrings(this._hass);
+    const r = this._refs;
+    const station = resolveTargetStation(this._hass, this._config);
+
+    r.title.textContent =
+      this._config.title || t.incidentStatsDefaultTitle;
+    r.refreshBtn.textContent = t.statsRefresh;
+
+    if (!station) {
+      r.subtitle.textContent = "";
+      r.emptyState.textContent = t.noStation;
+      r.emptyState.classList.remove("hidden");
+      r.errorBox.classList.add("hidden");
+      r.statusNote.classList.add("hidden");
+      r.statsBoard.classList.add("hidden");
+      r.truncatedNote.classList.add("hidden");
+      return;
+    }
+
+    r.emptyState.classList.add("hidden");
+
+    if (this._stats?.start_time && this._stats?.end_time) {
+      const startText = formatStatsDateLabel(
+        this._stats.start_time,
+        this._hass.language
+      );
+      const endText = formatStatsDateLabel(
+        this._stats.end_time,
+        this._hass.language
+      );
+      r.subtitle.textContent = `${station.name} · ${startText} – ${endText}`;
+    } else {
+      r.subtitle.textContent = `${station.name} · ${getStatsPresetLabel(this._activePreset, t)}`;
+    }
+
+    if (this._error) {
+      r.errorBox.textContent = this._error;
+      r.errorBox.classList.remove("hidden");
+    } else {
+      r.errorBox.classList.add("hidden");
+    }
+
+    if (this._loading) {
+      r.statusNote.textContent = t.statsLoading;
+      r.statusNote.classList.remove("hidden");
+    } else {
+      r.statusNote.classList.add("hidden");
+    }
+
+    const total = Math.max(0, Math.floor(Number(this._stats?.total_incidents ?? 0)));
+    const tasks = Array.isArray(this._stats?.tasks) ? this._stats.tasks : [];
+    const unassigned = Math.max(
+      0,
+      Math.floor(Number(this._stats?.unassigned_incidents ?? 0))
+    );
+    const showZero = Boolean(this._config.show_zero_tasks);
+
+    const visibleTasks = showZero
+      ? tasks
+      : tasks.filter((item) => Number(item.count) > 0);
+    const maxVal = Math.max(
+      total,
+      unassigned,
+      ...visibleTasks.map((item) => Number(item.count) || 0)
+    );
+    const digitWidth = Math.max(3, String(maxVal).length);
+
+    const rows = visibleTasks.map((item) =>
+      this._renderFlipRow(
+        item.name || `Task ${item.task_id}`,
+        Number(item.count) || 0,
+        digitWidth,
+        `task:${item.task_id}`,
+        ""
+      )
+    );
+    if (unassigned > 0) {
+      rows.push(
+        this._renderFlipRow(
+          t.statsOtherTask,
+          unassigned,
+          digitWidth,
+          "unassigned",
+          "is-other"
+        )
+      );
+    }
+
+    if (rows.length > 0) {
+      rows.push(
+        this._renderFlipRow(
+          t.statsTotalLabel,
+          total,
+          digitWidth,
+          "total",
+          "is-total"
+        )
+      );
+      r.statsBoard.replaceChildren(...rows);
+      r.statsBoard.classList.remove("hidden");
+    } else if (!this._loading && this._stats) {
+      r.statsBoard.replaceChildren();
+      r.statsBoard.classList.add("hidden");
+      r.statusNote.textContent = t.statsEmpty;
+      r.statusNote.classList.remove("hidden");
+    } else {
+      r.statsBoard.replaceChildren();
+      r.statsBoard.classList.add("hidden");
+    }
+
+    r.truncatedNote.textContent = t.statsTruncated;
+    r.truncatedNote.classList.toggle("hidden", !this._stats?.truncated);
+  }
+}
+
+class BrandweerroosterIncidentStatsCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._domReady = false;
+    this._refs = {};
+  }
+
+  setConfig(config) {
+    this._config = { ...(config || {}) };
+    this._ensureDom();
+    this._syncStations();
+    this._syncValues();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._ensureDom();
+    this._syncStations();
+    this._syncValues();
+  }
+
+  _ensureDom() {
+    if (this._domReady) {
+      return;
+    }
+    this._domReady = true;
+
+    const style = document.createElement("style");
+    style.textContent = EDITOR_STYLES;
+
+    const root = document.createElement("div");
+    root.className = "editor";
+    root.innerHTML = `
+      <div class="field">
+        <label data-ref="stationLabel"></label>
+        <select data-ref="stationSelect"></select>
+      </div>
+      <div class="field">
+        <label data-ref="presetLabel"></label>
+        <select data-ref="presetSelect"></select>
+      </div>
+      <div class="field hidden" data-ref="startDateField">
+        <label data-ref="startDateLabel"></label>
+        <input type="date" data-ref="startDateInput" />
+      </div>
+      <div class="field hidden" data-ref="endDateField">
+        <label data-ref="endDateLabel"></label>
+        <input type="date" data-ref="endDateInput" />
+      </div>
+      <div class="field">
+        <label data-ref="titleLabel"></label>
+        <input type="text" data-ref="titleInput" />
+      </div>
+      <label class="toggle-row">
+        <input type="checkbox" data-ref="showZeroTasks" />
+        <span data-ref="showZeroTasksLabel"></span>
+      </label>
+    `;
+
+    this.shadowRoot.append(style, root);
+    for (const el of root.querySelectorAll("[data-ref]")) {
+      this._refs[el.dataset.ref] = el;
+    }
+
+    this._refs.stationSelect.addEventListener("change", () => {
+      const value = this._refs.stationSelect.value;
+      const next = { ...this._config };
+      delete next.entity;
+      if (value) {
+        next.device_id = value;
+      } else {
+        delete next.device_id;
+      }
+      this._emitConfig(next);
+    });
+
+    this._refs.presetSelect.addEventListener("change", () => {
+      const value = this._refs.presetSelect.value;
+      const next = { ...this._config, default_preset: value };
+      if (value !== "custom") {
+        delete next.start_date;
+        delete next.end_date;
+      }
+      this._emitConfig(next);
+      this._syncValues();
+    });
+
+    this._refs.startDateInput.addEventListener("change", () => {
+      const next = { ...this._config };
+      if (this._refs.startDateInput.value) {
+        next.start_date = this._refs.startDateInput.value;
+      } else {
+        delete next.start_date;
+      }
+      this._emitConfig(next);
+    });
+
+    this._refs.endDateInput.addEventListener("change", () => {
+      const next = { ...this._config };
+      if (this._refs.endDateInput.value) {
+        next.end_date = this._refs.endDateInput.value;
+      } else {
+        delete next.end_date;
+      }
+      this._emitConfig(next);
+    });
+
+    this._refs.titleInput.addEventListener("input", () => {
+      const next = { ...this._config };
+      const title = this._refs.titleInput.value.trim();
+      if (title) {
+        next.title = title;
+      } else {
+        delete next.title;
+      }
+      this._emitConfig(next);
+    });
+
+    this._refs.showZeroTasks.addEventListener("change", () => {
+      this._emitConfig({
+        ...this._config,
+        show_zero_tasks: this._refs.showZeroTasks.checked,
+      });
+    });
+  }
+
+  _syncStations() {
+    if (!this._domReady || !this._hass) {
+      return;
+    }
+    const t = getStrings(this._hass);
+    const stations = discoverStations(this._hass);
+    const select = this._refs.stationSelect;
+    const desiredKeys = ["", ...stations.map((s) => s.deviceId)].join("|");
+
+    if (select.dataset.keys !== desiredKeys) {
+      select.dataset.keys = desiredKeys;
+      select.replaceChildren();
+
+      const autoOption = document.createElement("option");
+      autoOption.value = "";
+      autoOption.textContent = t.editorAutoStation;
+      select.appendChild(autoOption);
+
+      for (const station of stations) {
+        const option = document.createElement("option");
+        option.value = station.deviceId;
+        option.textContent = station.name;
+        select.appendChild(option);
+      }
+    }
+  }
+
+  _syncValues() {
+    if (!this._domReady) {
+      return;
+    }
+    const t = getStrings(this._hass);
+    const r = this._refs;
+
+    r.stationLabel.textContent = t.editorStation;
+    r.presetLabel.textContent = t.editorDefaultPreset;
+    r.startDateLabel.textContent = t.editorStartDate;
+    r.endDateLabel.textContent = t.editorEndDate;
+    r.titleLabel.textContent = t.editorTitle;
+    r.showZeroTasksLabel.textContent = t.editorShowZeroTasks;
+
+    const presetKey = STATS_PRESET_OPTIONS.map(
+      (p) => `${p}:${getStatsPresetLabel(p, t)}`
+    ).join("|");
+    if (r.presetSelect.dataset.keys !== presetKey) {
+      r.presetSelect.dataset.keys = presetKey;
+      r.presetSelect.replaceChildren();
+      for (const preset of STATS_PRESET_OPTIONS) {
+        const opt = document.createElement("option");
+        opt.value = preset;
+        opt.textContent = getStatsPresetLabel(preset, t);
+        r.presetSelect.appendChild(opt);
+      }
+    }
+
+    const activePreset = this._config.default_preset || "current_year";
+    const isCustom = activePreset === "custom";
+    r.stationSelect.value = this._config.device_id || "";
+    r.presetSelect.value = activePreset;
+    r.startDateField.classList.toggle("hidden", !isCustom);
+    r.endDateField.classList.toggle("hidden", !isCustom);
+    r.startDateInput.value = this._config.start_date || "";
+    r.endDateInput.value = this._config.end_date || "";
+    if (this.shadowRoot.activeElement !== r.titleInput) {
+      r.titleInput.value = this._config.title || "";
+    }
+    r.showZeroTasks.checked = Boolean(this._config.show_zero_tasks);
+  }
+
+  _emitConfig(config) {
+    this._config = config;
+    this.dispatchEvent(
+      new CustomEvent("config-changed", {
+        detail: { config },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+}
+
 if (!customElements.get(CARD_TAG)) {
   customElements.define(CARD_TAG, BrandweerroosterCard);
 }
@@ -3857,6 +4669,18 @@ if (!customElements.get(STATION_AVAILABILITY_EDITOR_TAG)) {
   customElements.define(
     STATION_AVAILABILITY_EDITOR_TAG,
     BrandweerroosterStationAvailabilityCardEditor
+  );
+}
+if (!customElements.get(INCIDENT_STATS_CARD_TAG)) {
+  customElements.define(
+    INCIDENT_STATS_CARD_TAG,
+    BrandweerroosterIncidentStatsCard
+  );
+}
+if (!customElements.get(INCIDENT_STATS_EDITOR_TAG)) {
+  customElements.define(
+    INCIDENT_STATS_EDITOR_TAG,
+    BrandweerroosterIncidentStatsCardEditor
   );
 }
 
@@ -3898,6 +4722,17 @@ if (
     name: "Brandweerrooster Station Availability",
     description:
       "Select an availability requirement and view full staffing broken down by skill with available user names.",
+    preview: true,
+  });
+}
+if (
+  !window.customCards.some((card) => card.type === INCIDENT_STATS_CARD_TAG)
+) {
+  window.customCards.push({
+    type: INCIDENT_STATS_CARD_TAG,
+    name: "Brandweerrooster Incidents per Task",
+    description:
+      "Count incidents per task (vehicle) over preset periods or a custom date range.",
     preview: true,
   });
 }
