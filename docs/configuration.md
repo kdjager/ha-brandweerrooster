@@ -2,6 +2,9 @@
 
 This guide covers installing, configuring, updating options, re-authenticating, and reconfiguring **Brandweerrooster / FireServiceRota** in Home Assistant.
 
+> [!IMPORTANT]
+> This is an **unofficial** integration and is **not** affiliated with, endorsed by, or maintained by Brandweerrooster / FireServiceRota. It only accesses data and actions exposed via their **official API** using your own account credentials.
+
 ---
 
 ## Supported Services

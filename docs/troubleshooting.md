@@ -87,3 +87,5 @@ Open an issue on [GitHub Issues](https://github.com/kdjager/ha-brandweerrooster/
 - Your Home Assistant version and integration version
 - Whether you use `www.brandweerrooster.nl` or `www.fireservicerota.co.uk`
 - Relevant debug log lines and your redacted **Diagnostics** JSON
+
+> **Note:** Because this is an **unofficial** community integration not affiliated with Brandweerrooster / FireServiceRota, please report integration issues here on GitHub rather than contacting Brandweerrooster / FireServiceRota support.

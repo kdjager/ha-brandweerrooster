@@ -3,6 +3,9 @@
 [![HACS / Marketplace](https://img.shields.io/badge/HA%20Marketplace-Custom-41BDF5.svg)](https://github.com/hacs/integration)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+> [!IMPORTANT]
+> **Unofficial integration / Disclaimer:** This is an independent community project and is **not** officially affiliated with, endorsed by, sponsored by, or maintained by **Brandweerrooster** or **FireServiceRota** (FireServiceRota B.V.). It exclusively uses data and functionality accessible through their **official public API** (REST API v2 and ActionCable WebSocket API) with your own account credentials.
+
 Full-featured Home Assistant integration for **Brandweerrooster** (`www.brandweerrooster.nl`) and **FireServiceRota** (`www.fireservicerota.co.uk`) with real-time WebSocket incident alerts, station crewing breakdowns, availability controls, calendars, statistics, **5 bundled custom Lovelace cards**, and **4 bundled automation blueprints**.
 
 Full **English** and **Dutch (Nederlands)** localization is built in across entities, config flows, repair issues, custom cards, and automation blueprints.
@@ -151,5 +154,9 @@ Full guides and reference documentation are available in the [`docs/`](docs/) di
 ## Contributing & License
 
 Contributions and bug reports are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and the [issue tracker](https://github.com/kdjager/ha-brandweerrooster/issues).
+
+### Disclaimer
+
+*Brandweerrooster* and *FireServiceRota* are names/trademarks of their respective owners. This integration is **not** affiliated with or supported by Brandweerrooster / FireServiceRota; please direct all integration questions and bug reports to this repository's [issue tracker](https://github.com/kdjager/ha-brandweerrooster/issues) rather than Brandweerrooster / FireServiceRota support.
 
 Licensed under the [MIT License](LICENSE).

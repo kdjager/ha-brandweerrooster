@@ -58,6 +58,8 @@ flowchart LR
 
 ## External API v2 Endpoints Used
 
+All data fetching, actions, and real-time updates rely strictly on endpoints exposed through the **official Brandweerrooster / FireServiceRota REST API v2 and ActionCable WebSocket API** — no web scraping or undocumented private endpoints are used.
+
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | `POST` | `/oauth/token` | OAuth2 password & refresh-token grants |
