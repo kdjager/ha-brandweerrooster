@@ -1,0 +1,233 @@
+blueprint:
+  name: Brandweerrooster — Incident Turnout Routine
+  description: >-
+    Automatically turn on hallway/bedroom lights, open garage doors or covers,
+    and play Brandweerrooster text-to-speech audio when an incident alert arrives.
+  domain: automation
+  author: Brandweerrooster
+  source_url: https://github.com/kdjager/ha-brandweerrooster/blob/main/custom_components/brandweerrooster/blueprints/automation/incident_turnout_routine.yaml
+  input:
+    station_device:
+      name: Brandweerrooster station
+      description: The Brandweerrooster station device that receives incident alerts.
+      selector:
+        device:
+          filter:
+            integration: brandweerrooster
+    priority_filter:
+      name: Priority filter (optional)
+      description: Only run for the selected priorities. Leave empty to trigger for all alerts.
+      default: []
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Priority 1 (P1 / Urgent)
+              value: prio1
+            - label: Priority 2 (P2)
+              value: prio2
+            - label: Priority 3 (P3)
+              value: prio3
+    task_filter:
+      name: Vehicle / task filter (optional)
+      description: >-
+        Comma-separated vehicle names or task IDs (for example: "TS 4531, HV 4571").
+        Leave empty to trigger for all alerts at this station.
+      default: ""
+      selector:
+        text: {}
+    only_when_available:
+      name: Only trigger when marked available
+      description: Skip the routine if your Brandweerrooster availability sensor is currently unavailable.
+      default: false
+      selector:
+        boolean: {}
+    availability_sensor:
+      name: Availability sensor (optional)
+      description: >-
+        Specific Brandweerrooster availability sensor to check when "Only trigger when marked available"
+        is enabled. Leave empty to auto-detect from the selected station device.
+      default: ""
+      selector:
+        entity:
+          filter:
+            integration: brandweerrooster
+            domain: sensor
+    turnout_lights:
+      name: Turnout lights (optional)
+      description: Lights to turn on when an alert arrives.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            domain: light
+    light_brightness_pct:
+      name: Light brightness
+      description: Brightness percentage when turning on turnout lights.
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    lights_time_window_only:
+      name: Only turn on lights during a time window
+      description: Enable this to only switch on turnout lights during night/evening hours.
+      default: false
+      selector:
+        boolean: {}
+    lights_after:
+      name: Light window start
+      default: "22:00:00"
+      selector:
+        time: {}
+    lights_before:
+      name: Light window end
+      default: "07:00:00"
+      selector:
+        time: {}
+    lights_auto_off_minutes:
+      name: Auto-off lights after (minutes)
+      description: Automatically turn the turnout lights back off after this delay (0 = keep on).
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 120
+          unit_of_measurement: min
+    covers_to_open:
+      name: Garage doors / covers to open (optional)
+      description: Covers or garage doors to open when an alert arrives.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            domain: cover
+    tts_media_players:
+      name: Media players for incident TTS (optional)
+      description: Speakers or media players to announce the Brandweerrooster incident audio on.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            domain: media_player
+    tts_announce:
+      name: Play TTS as announcement
+      description: Play incident TTS as a spoken announcement overlay when supported.
+      default: true
+      selector:
+        boolean: {}
+    extra_actions:
+      name: Additional actions (optional)
+      description: Any extra actions to run after the turnout routine starts.
+      default: []
+      selector:
+        action: {}
+
+mode: queued
+max: 5
+
+triggers:
+  - trigger: device
+    domain: brandweerrooster
+    device_id: !input station_device
+    type: incident_alert
+
+variables:
+  station_device: !input station_device
+  priority_filter: !input priority_filter
+  task_filter: !input task_filter
+  only_when_available: !input only_when_available
+  availability_sensor: !input availability_sensor
+  turnout_lights: !input turnout_lights
+  light_brightness_pct: !input light_brightness_pct
+  lights_time_window_only: !input lights_time_window_only
+  lights_after: !input lights_after
+  lights_before: !input lights_before
+  lights_auto_off_minutes: !input lights_auto_off_minutes
+  covers_to_open: !input covers_to_open
+  tts_media_players: !input tts_media_players
+  tts_announce: !input tts_announce
+  normalized_tasks: >-
+    {{ task_filter.split(',') | map('trim') | reject('equalto', '') | map('lower') | list }}
+  lights_should_activate: >-
+    {% if turnout_lights | length == 0 %}
+      false
+    {% elif not lights_time_window_only %}
+      true
+    {% else %}
+      {% set now_dt = now() %}
+      {% set start_dt = today_at(lights_after) %}
+      {% set end_dt = today_at(lights_before) %}
+      {% if start_dt <= end_dt %}
+        {{ start_dt <= now_dt <= end_dt }}
+      {% else %}
+        {{ now_dt >= start_dt or now_dt <= end_dt }}
+      {% endif %}
+    {% endif %}
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ priority_filter | length == 0 or (trigger.prio | default('') | lower) in (priority_filter | map('lower') | list) }}
+  - condition: template
+    value_template: >-
+      {% if normalized_tasks | length == 0 %}
+        true
+      {% else %}
+        {% set names = trigger.task_names | default([]) | map('string') | map('trim') | map('lower') | list %}
+        {% set ids = trigger.task_ids | default([]) | map('string') | map('trim') | list %}
+        {{ (names | select('in', normalized_tasks) | list | length > 0) or (ids | select('in', normalized_tasks) | list | length > 0) }}
+      {% endif %}
+  - condition: template
+    value_template: >-
+      {% if not only_when_available %}
+        true
+      {% elif availability_sensor | string | trim != '' %}
+        {{ is_state(availability_sensor, 'available') }}
+      {% else %}
+        {% set avail_entities = device_entities(station_device) | select('search', '^sensor[.].*availability$') | list %}
+        {{ avail_entities | length == 0 or avail_entities | select('is_state', 'available') | list | length > 0 }}
+      {% endif %}
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ lights_should_activate }}"
+    then:
+      - action: light.turn_on
+        target:
+          entity_id: !input turnout_lights
+        data:
+          brightness_pct: !input light_brightness_pct
+  - if:
+      - condition: template
+        value_template: "{{ covers_to_open | length > 0 }}"
+    then:
+      - action: cover.open_cover
+        target:
+          entity_id: !input covers_to_open
+  - if:
+      - condition: template
+        value_template: >-
+          {{ tts_media_players | length > 0 and (trigger.message_to_speech_url | default('') | trim != '') }}
+    then:
+      - action: brandweerrooster.play_incident_tts
+        data:
+          entity_id: !input tts_media_players
+          config_entry_id: "{{ trigger.entry_id }}"
+          incident_id: "{{ trigger.incident_id | int }}"
+          announce: !input tts_announce
+  - sequence: !input extra_actions
+  - if:
+      - condition: template
+        value_template: "{{ lights_should_activate and (lights_auto_off_minutes | int > 0) }}"
+    then:
+      - delay:
+          minutes: !input lights_auto_off_minutes
+      - action: light.turn_off
+        target:
+          entity_id: !input turnout_lights

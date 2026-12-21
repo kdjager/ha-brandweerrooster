@@ -23,6 +23,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.loader import async_get_loaded_integration
 
 from .api import BrandweerroosterApiClient
+from .blueprints import async_install_blueprints
 from .const import CONF_GROUP_ID, DOMAIN
 from .coordinator import BrandweerroosterDataUpdateCoordinator
 from .data import BrandweerroosterData
@@ -53,6 +54,7 @@ async def async_setup(
     """Set up the Brandweerrooster integration."""
     await async_setup_services(hass)
     await async_register_frontend(hass)
+    await async_install_blueprints(hass)
     return True
 
 

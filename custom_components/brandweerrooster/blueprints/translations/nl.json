@@ -1,0 +1,197 @@
+{
+  "incident_turnout_routine.yaml": {
+    "name": "Brandweerrooster — Uitrukroutine bij melding",
+    "description": "Schakel automatisch verlichting in, open (garage)deuren en speel Brandweerrooster tekst-naar-spraak-audio af zodra er een melding binnenkomt.",
+    "inputs": {
+      "station_device": {
+        "name": "Brandweerrooster-kazerne",
+        "description": "Het Brandweerrooster-kazerneapparaat dat meldingen ontvangt."
+      },
+      "priority_filter": {
+        "name": "Prioriteitsfilter (optioneel)",
+        "description": "Voer alleen uit voor de geselecteerde prioriteiten. Laat leeg om voor alle meldingen te triggeren.",
+        "options": {
+          "prio1": "Prioriteit 1 (P1 / Spoed)",
+          "prio2": "Prioriteit 2 (P2)",
+          "prio3": "Prioriteit 3 (P3)"
+        }
+      },
+      "task_filter": {
+        "name": "Voertuig- / taakfilter (optioneel)",
+        "description": "Kommagescheiden voertuignamen of taak-ID's (bijvoorbeeld: \"TS 4531, HV 4571\"). Laat leeg om voor alle meldingen van deze kazerne te triggeren."
+      },
+      "only_when_available": {
+        "name": "Alleen uitvoeren indien beschikbaar",
+        "description": "Sla de routine over wanneer je Brandweerrooster-beschikbaarheidssensor op niet beschikbaar staat."
+      },
+      "availability_sensor": {
+        "name": "Beschikbaarheidssensor (optioneel)",
+        "description": "Specifieke Brandweerrooster-beschikbaarheidssensor om te controleren wanneer \"Alleen uitvoeren indien beschikbaar\" is ingeschakeld. Laat leeg voor automatische detectie op de gekozen kazerne."
+      },
+      "turnout_lights": {
+        "name": "Uitrukverlichting (optioneel)",
+        "description": "Lampen die ingeschakeld worden zodra er een melding binnenkomt."
+      },
+      "light_brightness_pct": {
+        "name": "Lichtsterkte",
+        "description": "Helderheidspercentage bij het inschakelen van de uitrukverlichting."
+      },
+      "lights_time_window_only": {
+        "name": "Verlichting alleen binnen tijdvenster inschakelen",
+        "description": "Schakel deze optie in om uitrukverlichting alleen tijdens avond- of nachturen aan te zetten."
+      },
+      "lights_after": {
+        "name": "Start tijdvenster verlichting"
+      },
+      "lights_before": {
+        "name": "Einde tijdvenster verlichting"
+      },
+      "lights_auto_off_minutes": {
+        "name": "Verlichting automatisch uitschakelen na (minuten)",
+        "description": "Schakel de uitrukverlichting automatisch weer uit na deze wachttijd (0 = aan laten)."
+      },
+      "covers_to_open": {
+        "name": "Garagedeuren / zonwering openen (optioneel)",
+        "description": "Garagedeuren of covers die geopend worden bij een melding."
+      },
+      "tts_media_players": {
+        "name": "Mediaspelers voor meldings-TTS (optioneel)",
+        "description": "Speakers of mediaspelers om de Brandweerrooster-meldingsaudio op af te spelen."
+      },
+      "tts_announce": {
+        "name": "TTS afspelen als aankondiging",
+        "description": "Speel de meldings-TTS af als spraakaankondiging wanneer ondersteund."
+      },
+      "extra_actions": {
+        "name": "Extra acties (optioneel)",
+        "description": "Eventuele aanvullende acties die direct na het starten van de uitrukroutine worden uitgevoerd."
+      }
+    }
+  },
+  "actionable_incident_notification.yaml": {
+    "name": "Brandweerrooster — Interactieve meldingsnotificatie",
+    "description": "Stuur een pushmelding naar de Home Assistant Companion App met knoppen voor Opkomst bevestigen / Weigeren en stuur je keuze direct terug naar Brandweerrooster.",
+    "template_replacements": {
+      "'Incident alert'": "'Melding'"
+    },
+    "inputs": {
+      "station_device": {
+        "name": "Brandweerrooster-kazerne",
+        "description": "Het Brandweerrooster-kazerneapparaat dat meldingen ontvangt."
+      },
+      "notify_action": {
+        "name": "Notificatie-actie voor de mobiele app",
+        "description": "Notificatie-actie van de Home Assistant Companion App (bijvoorbeeld: notify.mobile_app_mijn_telefoon)."
+      },
+      "priority_filter": {
+        "name": "Prioriteitsfilter (optioneel)",
+        "description": "Stuur alleen meldingen voor de geselecteerde prioriteiten. Laat leeg voor alle meldingen.",
+        "options": {
+          "prio1": "Prioriteit 1 (P1 / Spoed)",
+          "prio2": "Prioriteit 2 (P2)",
+          "prio3": "Prioriteit 3 (P3)"
+        }
+      },
+      "only_when_available": {
+        "name": "Alleen melden indien beschikbaar",
+        "description": "Sla pushmeldingen over wanneer je Brandweerrooster-beschikbaarheidssensor op niet beschikbaar staat."
+      },
+      "confirm_label": {
+        "name": "Tekst op bevestigknop",
+        "default": "Opkomst bevestigen"
+      },
+      "decline_label": {
+        "name": "Tekst op weigerknop",
+        "default": "Weigeren"
+      },
+      "critical_alert": {
+        "name": "Hoge prioriteit / kritieke melding",
+        "description": "Verstuur met hoge prioriteit / kritieke meldingsvlaggen zodat iOS en Android 'Niet storen' kunnen doorbreken (afhankelijk van je apparaatinstellingen)."
+      },
+      "response_timeout_minutes": {
+        "name": "Reactietime-out (minuten)",
+        "description": "Hoe lang er gewacht wordt op een reactie via de knoppen Opkomst bevestigen of Weigeren."
+      }
+    }
+  },
+  "geofence_availability.yaml": {
+    "name": "Brandweerrooster — Automatische beschikbaarheid via geofencing",
+    "description": "Zet jezelf automatisch op niet beschikbaar in Brandweerrooster zodra je verder dan een ingestelde afstand van de kazerne bent, en wis de uitzondering optioneel bij terugkeer.",
+    "inputs": {
+      "config_entry_id": {
+        "name": "Brandweerrooster-kazerne-integratie",
+        "description": "De Brandweerrooster-kazerne waarvan de beschikbaarheid moet worden bijgewerkt."
+      },
+      "person_entity": {
+        "name": "Te volgen persoon",
+        "description": "De Home Assistant persoonsentiteit met GPS-coördinaten."
+      },
+      "station_location_sensor": {
+        "name": "Kazernelocatiesensor",
+        "description": "De Brandweerrooster station_location-sensor met de GPS-coördinaten van de kazerne."
+      },
+      "max_distance_km": {
+        "name": "Maximale opkomstafstand (km)",
+        "description": "Zet op niet beschikbaar zodra de afstand tot de kazerne groter is dan deze waarde."
+      },
+      "leave_delay_minutes": {
+        "name": "Vertraging bij vertrek (minuten)",
+        "description": "Hoe lang je buiten de straal moet zijn voordat je op niet beschikbaar wordt gezet."
+      },
+      "return_delay_minutes": {
+        "name": "Vertraging bij terugkeer (minuten)",
+        "description": "Hoe lang je weer binnen de straal moet zijn voordat de uitzondering wordt gewist."
+      },
+      "unavailable_duration_hours": {
+        "name": "Duur uitzondering niet beschikbaar (uren)",
+        "description": "Duur die wordt toegepast op de roosteruitzondering in Brandweerrooster."
+      },
+      "clear_on_return": {
+        "name": "Uitzondering wissen bij terugkeer",
+        "description": "Wis de uitzondering automatisch zodra je weer binnen de ingestelde afstand van de kazerne bent."
+      },
+      "comment": {
+        "name": "Opmerking bij roosteruitzondering",
+        "default": "Automatische geofence (Home Assistant)"
+      }
+    }
+  },
+  "duty_reminder.yaml": {
+    "name": "Brandweerrooster — Herinnering voor aankomende dienst",
+    "description": "Stuur een herinneringsmelding of voer eigen acties uit voordat een ingeplande Brandweerrooster-dienst begint op je Diensten-kalender.",
+    "template_replacements": {
+      "'Standby duty'": "'Dienst'",
+      "' at '": "' om '"
+    },
+    "inputs": {
+      "duties_calendar": {
+        "name": "Brandweerrooster Diensten-kalender",
+        "description": "De Brandweerrooster Diensten-kalenderentiteit die gevolgd moet worden."
+      },
+      "reminder_offset": {
+        "name": "Herinnering vóór aanvang dienst",
+        "description": "Hoe lang vóór het begin van de ingeplande dienst de herinnering moet afgaan.",
+        "options": {
+          "-00:15:00": "15 minuten van tevoren",
+          "-00:30:00": "30 minuten van tevoren",
+          "-01:00:00": "1 uur van tevoren",
+          "-02:00:00": "2 uur van tevoren",
+          "-12:00:00": "12 uur van tevoren",
+          "-24:00:00": "24 uur van tevoren"
+        }
+      },
+      "notify_action": {
+        "name": "Notificatie-actie (optioneel)",
+        "description": "Optionele Home Assistant notificatie-actie (bijvoorbeeld: notify.mobile_app_mijn_telefoon). Laat leeg als je alleen eigen acties hieronder wilt uitvoeren."
+      },
+      "reminder_title": {
+        "name": "Titel van melding",
+        "default": "Aankomende Brandweerrooster-dienst"
+      },
+      "extra_actions": {
+        "name": "Extra acties (optioneel)",
+        "description": "Aanvullende acties die worden uitgevoerd wanneer de dienstherinnering afgaat."
+      }
+    }
+  }
+}

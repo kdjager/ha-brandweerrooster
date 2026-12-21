@@ -1,0 +1,159 @@
+blueprint:
+  name: Brandweerrooster — Actionable Incident Notification
+  description: >-
+    Send a push notification to the Home Assistant Companion App with
+    Confirm / Decline buttons and forward the tapped response to Brandweerrooster.
+  domain: automation
+  author: Brandweerrooster
+  source_url: https://github.com/kdjager/ha-brandweerrooster/blob/main/custom_components/brandweerrooster/blueprints/automation/actionable_incident_notification.yaml
+  input:
+    station_device:
+      name: Brandweerrooster station
+      description: The Brandweerrooster station device that receives incident alerts.
+      selector:
+        device:
+          filter:
+            integration: brandweerrooster
+    notify_action:
+      name: Mobile app notify action
+      description: >-
+        Notification action for the Home Assistant Companion App
+        (for example: notify.mobile_app_my_phone).
+      selector:
+        text: {}
+    priority_filter:
+      name: Priority filter (optional)
+      description: Only notify for selected priorities. Leave empty for all alerts.
+      default: []
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Priority 1 (P1 / Urgent)
+              value: prio1
+            - label: Priority 2 (P2)
+              value: prio2
+            - label: Priority 3 (P3)
+              value: prio3
+    only_when_available:
+      name: Only notify when marked available
+      description: Skip notifications when your Brandweerrooster availability sensor is unavailable.
+      default: false
+      selector:
+        boolean: {}
+    confirm_label:
+      name: Confirm button label
+      default: Confirm attendance
+      selector:
+        text: {}
+    decline_label:
+      name: Decline button label
+      default: Decline
+      selector:
+        text: {}
+    critical_alert:
+      name: High-priority / critical notification
+      description: >-
+        Send with high priority / critical alert flags so iOS and Android can break
+        through Do Not Disturb (subject to OS notification permissions).
+      default: true
+      selector:
+        boolean: {}
+    response_timeout_minutes:
+      name: Response timeout (minutes)
+      description: How long to wait for a Confirm or Decline button tap on the notification.
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 60
+          unit_of_measurement: min
+
+mode: parallel
+max: 5
+
+triggers:
+  - trigger: device
+    domain: brandweerrooster
+    device_id: !input station_device
+    type: incident_alert
+
+variables:
+  station_device: !input station_device
+  notify_action: !input notify_action
+  priority_filter: !input priority_filter
+  only_when_available: !input only_when_available
+  confirm_label: !input confirm_label
+  decline_label: !input decline_label
+  critical_alert: !input critical_alert
+  confirm_action: "BRANDWEERROOSTER_CONFIRM_{{ trigger.incident_id }}"
+  decline_action: "BRANDWEERROOSTER_DECLINE_{{ trigger.incident_id }}"
+  target_notify_action: >-
+    {% set cleaned = notify_action | string | trim %}
+    {{ cleaned if '.' in cleaned else 'notify.' ~ cleaned }}
+  alert_title: >-
+    {% set station = trigger.station_name | default('Brandweerrooster') %}
+    {% set prio = (trigger.prio | default('') | upper) %}
+    {{ station ~ (' — ' ~ prio if prio else '') }}
+  alert_message: >-
+    {% set body = trigger.body | default(trigger.description | default('Incident alert')) %}
+    {% set address = trigger.formatted_address | default(trigger.location | default('')) %}
+    {{ body ~ ('\n' ~ address if address and address not in body else '') }}
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ priority_filter | length == 0 or (trigger.prio | default('') | lower) in (priority_filter | map('lower') | list) }}
+  - condition: template
+    value_template: >-
+      {% if not only_when_available %}
+        true
+      {% else %}
+        {% set avail_entities = device_entities(station_device) | select('search', '^sensor[.].*availability$') | list %}
+        {{ avail_entities | length == 0 or avail_entities | select('is_state', 'available') | list | length > 0 }}
+      {% endif %}
+
+actions:
+  - action: "{{ target_notify_action }}"
+    data:
+      title: "{{ alert_title }}"
+      message: "{{ alert_message }}"
+      data:
+        tag: "brandweerrooster_{{ trigger.incident_id }}"
+        url: "{{ trigger.maps_url | default('') }}"
+        clickAction: "{{ trigger.maps_url | default('') }}"
+        channel: "{{ 'brandweerrooster_alarm' if critical_alert else 'brandweerrooster' }}"
+        importance: "{{ 'high' if critical_alert else 'default' }}"
+        priority: "{{ 'high' if critical_alert else 'normal' }}"
+        ttl: 0
+        push:
+          interruption-level: "{{ 'critical' if critical_alert else 'active' }}"
+          sound:
+            name: default
+            critical: "{{ 1 if critical_alert else 0 }}"
+            volume: 1.0
+        actions:
+          - action: "{{ confirm_action }}"
+            title: !input confirm_label
+          - action: "{{ decline_action }}"
+            title: !input decline_label
+  - wait_for_trigger:
+      - trigger: event
+        id: confirm
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ confirm_action }}"
+      - trigger: event
+        id: decline
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ decline_action }}"
+    timeout:
+      minutes: !input response_timeout_minutes
+    continue_on_timeout: false
+  - action: brandweerrooster.respond_to_incident
+    data:
+      config_entry_id: "{{ trigger.entry_id }}"
+      incident_id: "{{ trigger.incident_id | int }}"
+      status: "{{ 'acknowledged' if wait.trigger.id == 'confirm' else 'rejected' }}"
+      channel: smartphone_app

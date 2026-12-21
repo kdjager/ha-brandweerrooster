@@ -392,6 +392,7 @@ async def test_reauth_flow_success(
     assert result["reason"] == "reauth_successful"
     assert entry.data[CONF_USERNAME] == "new-email@brandweer.nl"
     assert entry.data[CONF_PASSWORD] == "new-secret-password"
+    await hass.async_block_till_done()
     assert mock_setup_entry.await_count == 1
 
 
@@ -458,6 +459,7 @@ async def test_reauth_flow_error_and_recovery(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert entry.data[CONF_PASSWORD] == "fixed-password"
+    await hass.async_block_till_done()
     assert mock_setup_entry.await_count == 1
 
 
@@ -519,6 +521,7 @@ async def test_reconfigure_flow_single_station(
     assert entry.data[CONF_USERNAME] == "updated@brandweer.nl"
     assert entry.data[CONF_PASSWORD] == "new-password"
     assert entry.unique_id == "42_10"
+    await hass.async_block_till_done()
     assert mock_setup_entry.await_count == 1
 
 
@@ -554,6 +557,7 @@ async def test_reconfigure_flow_switch_station(
     assert entry.data[CONF_GROUP_ID] == 20
     assert entry.data[CONF_MEMBERSHIP_ID] == 1002
     assert entry.data[CONF_PASSWORD] == "new-password"
+    await hass.async_block_till_done()
     assert mock_setup_entry.await_count == 1
 
 

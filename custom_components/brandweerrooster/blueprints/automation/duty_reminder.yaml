@@ -1,0 +1,88 @@
+blueprint:
+  name: Brandweerrooster — Upcoming Duty Reminder
+  description: >-
+    Send a reminder notification or run custom actions before a scheduled
+    Brandweerrooster duty begins on your Duties calendar.
+  domain: automation
+  author: Brandweerrooster
+  source_url: https://github.com/kdjager/ha-brandweerrooster/blob/main/custom_components/brandweerrooster/blueprints/automation/duty_reminder.yaml
+  input:
+    duties_calendar:
+      name: Brandweerrooster Duties calendar
+      description: The Brandweerrooster Duties calendar entity to monitor.
+      selector:
+        entity:
+          filter:
+            integration: brandweerrooster
+            domain: calendar
+    reminder_offset:
+      name: Reminder offset before duty start
+      description: How far before the scheduled duty start time the reminder should trigger.
+      default: "-00:30:00"
+      selector:
+        select:
+          custom_value: true
+          options:
+            - label: 15 minutes before
+              value: "-00:15:00"
+            - label: 30 minutes before
+              value: "-00:30:00"
+            - label: 1 hour before
+              value: "-01:00:00"
+            - label: 2 hours before
+              value: "-02:00:00"
+            - label: 12 hours before
+              value: "-12:00:00"
+            - label: 24 hours before
+              value: "-24:00:00"
+    notify_action:
+      name: Notify action (optional)
+      description: >-
+        Optional Home Assistant notify action (for example: notify.mobile_app_my_phone).
+        Leave empty if you only want to run custom actions below.
+      default: ""
+      selector:
+        text: {}
+    reminder_title:
+      name: Notification title
+      default: Upcoming Brandweerrooster duty
+      selector:
+        text: {}
+    extra_actions:
+      name: Additional actions (optional)
+      description: Extra actions to run when the duty reminder fires.
+      default: []
+      selector:
+        action: {}
+
+mode: parallel
+max: 5
+
+triggers:
+  - trigger: calendar
+    entity_id: !input duties_calendar
+    event: start
+    offset: !input reminder_offset
+
+variables:
+  notify_action: !input notify_action
+  reminder_title: !input reminder_title
+  target_notify_action: >-
+    {% set cleaned = notify_action | string | trim %}
+    {{ cleaned if (cleaned == '' or '.' in cleaned) else 'notify.' ~ cleaned }}
+  reminder_message: >-
+    {% set summary = trigger.calendar_event.summary | default('Standby duty') %}
+    {% set start_str = as_local(as_datetime(trigger.calendar_event.start)).strftime('%H:%M') if trigger.calendar_event.start is defined else '' %}
+    {% set loc = trigger.calendar_event.location | default('') %}
+    {{ summary ~ (' at ' ~ start_str if start_str else '') ~ (' (' ~ loc ~ ')' if loc else '') }}
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ target_notify_action | string | trim != '' }}"
+    then:
+      - action: "{{ target_notify_action | trim }}"
+        data:
+          title: !input reminder_title
+          message: "{{ reminder_message }}"
+  - sequence: !input extra_actions

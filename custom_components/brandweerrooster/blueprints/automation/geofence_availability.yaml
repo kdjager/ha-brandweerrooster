@@ -1,0 +1,146 @@
+blueprint:
+  name: Brandweerrooster — Auto-Availability via Geofencing
+  description: >-
+    Automatically mark yourself unavailable in Brandweerrooster when moving beyond
+    a configured distance from your fire station, and optionally clear the exception
+    upon returning within range.
+  domain: automation
+  author: Brandweerrooster
+  source_url: https://github.com/kdjager/ha-brandweerrooster/blob/main/custom_components/brandweerrooster/blueprints/automation/geofence_availability.yaml
+  input:
+    config_entry_id:
+      name: Brandweerrooster station entry
+      description: The Brandweerrooster station whose availability should be updated.
+      selector:
+        config_entry:
+          integration: brandweerrooster
+    person_entity:
+      name: Person to track
+      description: The Home Assistant person entity with GPS coordinates.
+      selector:
+        entity:
+          filter:
+            domain: person
+    station_location_sensor:
+      name: Station location sensor
+      description: The Brandweerrooster station_location sensor holding the station GPS coordinates.
+      selector:
+        entity:
+          filter:
+            integration: brandweerrooster
+            domain: sensor
+    max_distance_km:
+      name: Maximum turnout distance (km)
+      description: Mark unavailable when further than this distance from the fire station.
+      default: 5.0
+      selector:
+        number:
+          min: 0.5
+          max: 50.0
+          step: 0.5
+          unit_of_measurement: km
+    leave_delay_minutes:
+      name: Leave delay (minutes)
+      description: How long you must remain outside the radius before marking unavailable.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 60
+          unit_of_measurement: min
+    return_delay_minutes:
+      name: Return delay (minutes)
+      description: How long you must remain back inside the radius before clearing the exception.
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 30
+          unit_of_measurement: min
+    unavailable_duration_hours:
+      name: Unavailable exception duration (hours)
+      description: Duration applied to the Brandweerrooster schedule exception.
+      default: 8
+      selector:
+        number:
+          min: 1
+          max: 24
+          unit_of_measurement: h
+    clear_on_return:
+      name: Clear exception on return
+      description: Automatically clear the unavailability exception when returning within range.
+      default: true
+      selector:
+        boolean: {}
+    comment:
+      name: Schedule exception note
+      default: Auto-geofence (Home Assistant)
+      selector:
+        text: {}
+
+mode: restart
+
+trigger_variables:
+  person_entity: !input person_entity
+  station_location_sensor: !input station_location_sensor
+  max_distance_km: !input max_distance_km
+
+triggers:
+  - trigger: template
+    id: left_area
+    value_template: >-
+      {% set p_lat = state_attr(person_entity, 'latitude') %}
+      {% set s_lat = state_attr(station_location_sensor, 'latitude') %}
+      {% if p_lat is not none and s_lat is not none %}
+        {% set dist = distance(person_entity, station_location_sensor) %}
+        {{ dist is number and dist > (max_distance_km | float) }}
+      {% else %}
+        false
+      {% endif %}
+    for:
+      minutes: !input leave_delay_minutes
+  - trigger: template
+    id: returned_area
+    value_template: >-
+      {% set p_lat = state_attr(person_entity, 'latitude') %}
+      {% set s_lat = state_attr(station_location_sensor, 'latitude') %}
+      {% if p_lat is not none and s_lat is not none %}
+        {% set dist = distance(person_entity, station_location_sensor) %}
+        {{ dist is number and dist <= (max_distance_km | float) }}
+      {% else %}
+        false
+      {% endif %}
+    for:
+      minutes: !input return_delay_minutes
+
+variables:
+  clear_on_return: !input clear_on_return
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: left_area
+        sequence:
+          - action: brandweerrooster.set_availability
+            data:
+              config_entry_id: !input config_entry_id
+              available: unavailable
+              duration:
+                hours: !input unavailable_duration_hours
+              comments: !input comment
+              channel: geofencing
+      - conditions:
+          - condition: trigger
+            id: returned_area
+          - condition: template
+            value_template: "{{ clear_on_return }}"
+        sequence:
+          - action: brandweerrooster.set_availability
+            data:
+              config_entry_id: !input config_entry_id
+              available: clear
+              duration:
+                hours: !input unavailable_duration_hours
+              comments: !input comment
+              channel: geofencing
