@@ -28,6 +28,7 @@ from .const import CONF_GROUP_ID, DOMAIN
 from .coordinator import BrandweerroosterDataUpdateCoordinator
 from .data import BrandweerroosterData
 from .frontend import async_register_frontend
+from .markers import async_register_markers
 from .services import async_setup_services
 from .websocket import BrandweerroosterIncidentWebsocket
 
@@ -54,6 +55,7 @@ async def async_setup(
     """Set up the Brandweerrooster integration."""
     await async_setup_services(hass)
     await async_register_frontend(hass)
+    await async_register_markers(hass)
     await async_install_blueprints(hass)
     return True
 

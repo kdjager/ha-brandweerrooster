@@ -21,6 +21,12 @@ from .coordinator import (
     station_location_attributes,
 )
 from .entity import BrandweerroosterEntity
+from .markers import (
+    MARKER_KIND_INCIDENT,
+    MARKER_KIND_STATION,
+    build_marker_url,
+    resolve_entry_station_name,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,6 +49,7 @@ class BrandweerroosterSensorEntityDescription(SensorEntityDescription):
     attributes_fn: (
         Callable[[BrandweerroosterCoordinatorData], dict[str, Any]] | None
     ) = None
+    marker_kind: str | None = None
 
 
 def _latest_incident_value(
@@ -96,6 +103,7 @@ SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
         key="latest_incident",
         translation_key="latest_incident",
         icon="mdi:fire-truck",
+        marker_kind=MARKER_KIND_INCIDENT,
         value_fn=_latest_incident_value,
         attributes_fn=_latest_incident_attributes,
     ),
@@ -103,6 +111,7 @@ SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
         key="station_location",
         translation_key="station_location",
         icon="mdi:fire-station",
+        marker_kind=MARKER_KIND_STATION,
         value_fn=_station_location_value,
         attributes_fn=station_location_attributes,
     ),
@@ -148,6 +157,27 @@ class BrandweerroosterSensor(BrandweerroosterEntity, SensorEntity):
         if self.coordinator.data is None:
             return None
         return self.entity_description.value_fn(self.coordinator.data)
+
+    @property
+    def entity_picture(self) -> str | None:
+        """Return a custom SVG map marker URL when location data is available."""
+        kind = self.entity_description.marker_kind
+        data = self.coordinator.data
+        if kind is None or data is None:
+            return None
+
+        if kind == MARKER_KIND_INCIDENT:
+            incident = data.latest_incident
+            if (
+                incident is None
+                or incident.latitude is None
+                or incident.longitude is None
+            ):
+                return None
+
+        entry = self.coordinator.config_entry
+        station_name = resolve_entry_station_name(entry)
+        return build_marker_url(kind, entry.entry_id, station_name)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:

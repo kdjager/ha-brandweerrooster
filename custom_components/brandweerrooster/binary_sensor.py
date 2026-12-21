@@ -20,6 +20,11 @@ from .coordinator import (
     is_incident_active,
 )
 from .entity import BrandweerroosterEntity
+from .markers import (
+    MARKER_KIND_ALERT,
+    build_marker_url,
+    resolve_entry_station_name,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -137,6 +142,19 @@ class BrandweerroosterBinarySensor(BrandweerroosterEntity, BinarySensorEntity):
         if state is False and self.entity_description.icon_off is not None:
             return self.entity_description.icon_off
         return self.entity_description.icon
+
+    @property
+    def entity_picture(self) -> str | None:
+        """Return an urgent alert SVG map marker while active with coordinates."""
+        data = self.coordinator.data
+        if data is None or self.is_on is not True:
+            return None
+        incident = data.latest_incident
+        if incident is None or incident.latitude is None or incident.longitude is None:
+            return None
+        entry = self.coordinator.config_entry
+        station_name = resolve_entry_station_name(entry)
+        return build_marker_url(MARKER_KIND_ALERT, entry.entry_id, station_name)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:

@@ -2718,7 +2718,9 @@ class BrandweerroosterMapCard extends HTMLElement {
       ? {
           lat: incidentCoords.lat,
           lon: incidentCoords.lon,
-          label: t.incidentMarker,
+          label: station.name
+            ? `${t.incidentMarker} · ${station.name}`
+            : t.incidentMarker,
           entityId: incidentState?.entity_id || null,
         }
       : null;
