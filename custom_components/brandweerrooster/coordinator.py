@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NoReturn
 from urllib.parse import urlparse
 
-from homeassistant.const import CONF_SCAN_INTERVAL
+from homeassistant.const import CONF_HOST, CONF_SCAN_INTERVAL
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     HomeAssistantError,
@@ -43,6 +43,7 @@ from .const import (
     CONF_STATION_NAME,
     CONF_USER_ID,
     DEFAULT_ALERT_FILTER,
+    DEFAULT_HOST,
     DEFAULT_INCIDENT_RESPONSE_CHANNEL,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL_MINUTES,
@@ -55,6 +56,8 @@ from .const import (
     MAX_SCAN_INTERVAL_MINUTES,
     MAX_SEEN_INCIDENT_IDS,
     MIN_SCAN_INTERVAL_MINUTES,
+    build_base_url,
+    normalize_host,
 )
 from .data import (
     BrandweerroosterAvailability,
@@ -207,7 +210,11 @@ _MEDIA_MIME_BY_EXTENSION = {
 }
 
 
-def normalize_media_url(raw: Any) -> str | None:
+def normalize_media_url(
+    raw: Any,
+    *,
+    host: str = DEFAULT_HOST,
+) -> str | None:
     """Normalize an API media URL into an absolute HTTP(S) URL or None."""
     text = _optional_str(raw)
     if text is None:
@@ -217,7 +224,7 @@ def normalize_media_url(raw: Any) -> str | None:
     if text.startswith("//"):
         return f"https:{text}"
     if text.startswith("/"):
-        return f"https://www.brandweerrooster.nl{text}"
+        return f"{build_base_url(host)}{text}"
     return None
 
 
@@ -603,13 +610,14 @@ def parse_availability_codes(
     return parsed_by_id
 
 
-def parse_incident(
+def parse_incident(  # noqa: PLR0913
     raw: dict[str, Any],
     *,
     membership_id: int | None = None,
     user_id: int | None = None,
     station: dict[str, Any] | None = None,
     tasks: Mapping[int, BrandweerroosterTask] | None = None,
+    host: str = DEFAULT_HOST,
 ) -> BrandweerroosterIncident | None:
     """Parse a raw API/WebSocket incident payload into a normalized dataclass."""
     raw_id = raw.get("id")
@@ -683,8 +691,14 @@ def parse_incident(
         task_ids=task_ids,
         task_names=task_names,
         radio_channels=_parse_str_list(raw.get("radio_channels")),
-        message_to_speech_url=normalize_media_url(raw.get("message_to_speech_url")),
-        alert_tone_url=normalize_media_url(raw.get("alert_tone_url")),
+        message_to_speech_url=normalize_media_url(
+            raw.get("message_to_speech_url"),
+            host=host,
+        ),
+        alert_tone_url=normalize_media_url(
+            raw.get("alert_tone_url"),
+            host=host,
+        ),
         tts_repeat_count=_parse_optional_int(raw.get("tts_repeat_count")),
         can_respond_until=_optional_str(raw.get("can_respond_until")),
         external_id=_optional_str(raw.get("external_id")),
@@ -715,6 +729,7 @@ def resolve_latest_incident(  # noqa: PLR0913
     station: dict[str, Any] | None = None,
     tasks: Mapping[int, BrandweerroosterTask] | None = None,
     alert_filter: str = DEFAULT_ALERT_FILTER,
+    host: str = DEFAULT_HOST,
 ) -> BrandweerroosterIncident | None:
     """Resolve the newest incident_alert matching station, crews, and filter."""
     alerts: list[BrandweerroosterIncident] = []
@@ -725,6 +740,7 @@ def resolve_latest_incident(  # noqa: PLR0913
             user_id=user_id,
             station=station,
             tasks=tasks,
+            host=host,
         )
         if incident is None or incident.incident_type != INCIDENT_TYPE_ALERT:
             continue
@@ -967,6 +983,11 @@ class BrandweerroosterDataUpdateCoordinator(
         self.availability_to = ensure_local_datetime(value)
 
     @property
+    def host(self) -> str:
+        """Return the normalized API hostname for this config entry."""
+        return normalize_host(self.config_entry.data.get(CONF_HOST))
+
+    @property
     def alert_filter(self) -> str:
         """Return the configured alert filter option for this station."""
         value = self.config_entry.options.get(CONF_ALERT_FILTER, DEFAULT_ALERT_FILTER)
@@ -1012,6 +1033,7 @@ class BrandweerroosterDataUpdateCoordinator(
             user_id=_parse_optional_int(self.config_entry.data.get(CONF_USER_ID)),
             station=self.data.station if self.data is not None else None,
             tasks=self.data.tasks if self.data is not None else None,
+            host=self.host,
         )
 
     async def _async_enrich_ws_incident(
@@ -1486,6 +1508,7 @@ class BrandweerroosterDataUpdateCoordinator(
                 user_id=user_id,
                 station=station,
                 tasks=tasks,
+                host=self.host,
             )
             if parsed is not None and (
                 alert_filter != ALERT_FILTER_ALERTED_ONLY
@@ -1502,6 +1525,7 @@ class BrandweerroosterDataUpdateCoordinator(
             station=station,
             tasks=tasks,
             alert_filter=alert_filter,
+            host=self.host,
         )
         existing_latest = self.data.latest_incident if self.data is not None else None
         if (

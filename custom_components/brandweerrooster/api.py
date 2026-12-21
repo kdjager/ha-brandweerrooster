@@ -17,10 +17,16 @@ from urllib.parse import urlencode
 
 import aiohttp
 
-from .const import DEFAULT_SCHEDULE_LOOKAHEAD_DAYS
+from .const import (
+    DEFAULT_HOST,
+    DEFAULT_SCHEDULE_LOOKAHEAD_DAYS,
+    build_api_url,
+    build_oauth_token_url,
+    normalize_host,
+)
 
-BASE_URL = "https://www.brandweerrooster.nl/api/v2"
-OAUTH_TOKEN_URL = "https://www.brandweerrooster.nl/oauth/token"  # noqa: S105
+BASE_URL = build_api_url(DEFAULT_HOST)
+OAUTH_TOKEN_URL = build_oauth_token_url(DEFAULT_HOST)
 
 
 class BrandweerroosterApiClientError(Exception):
@@ -125,12 +131,22 @@ class BrandweerroosterApiClient:
         password: str,
         session: aiohttp.ClientSession,
         tokens: BrandweerroosterTokens | None = None,
+        *,
+        host: str = DEFAULT_HOST,
     ) -> None:
         """Initialize the API client."""
         self._username = username
         self._password = password
         self._session = session
         self._tokens = tokens or BrandweerroosterTokens()
+        self._host = normalize_host(host)
+        self._base_url = build_api_url(self._host)
+        self._oauth_token_url = build_oauth_token_url(self._host)
+
+    @property
+    def host(self) -> str:
+        """Return the normalized API hostname."""
+        return self._host
 
     @property
     def tokens(self) -> BrandweerroosterTokens:
@@ -166,7 +182,7 @@ class BrandweerroosterApiClient:
         try:
             async with asyncio.timeout(10):
                 response = await self._session.post(
-                    url=OAUTH_TOKEN_URL,
+                    url=self._oauth_token_url,
                     data=payload,
                 )
                 if response.status == HTTPStatus.BAD_REQUEST:
@@ -432,7 +448,7 @@ class BrandweerroosterApiClient:
         """Execute an authenticated request against the Brandweerrooster API."""
         await self._ensure_valid_token()
 
-        url = f"{BASE_URL}{endpoint}"
+        url = f"{self._base_url}{endpoint}"
         headers = {
             "Authorization": f"Bearer {self._tokens.access_token}",
             "Accept": "application/json",

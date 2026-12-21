@@ -197,7 +197,9 @@ function extractStationName(deviceName) {
   if (!deviceName) {
     return "Brandweerrooster";
   }
-  const match = /^Brandweerrooster \((.+)\)$/.exec(deviceName);
+  const match = /^(?:Brandweerrooster|FireServiceRota) \((.+)\)$/.exec(
+    deviceName
+  );
   return match ? match[1] : deviceName;
 }
 
@@ -222,6 +224,55 @@ function resolveConfigEntryId(device) {
   return null;
 }
 
+function createServiceLogoSvg(service) {
+  if (service === "fireservicerota") {
+    return (
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" ' +
+      'aria-hidden="true" style="display:block;flex:0 0 20px;">' +
+      '<path d="M12 2L3.5 5.2V11.2C3.5 16.5 7.2 20.6 12 22V14.3L9.6 15.6V10.6L14.5 7.9L16 5.2L12 2Z" fill="#d50000" opacity="0"/>' +
+      '<path d="M12 2.2C8.8 2.2 5.6 3.1 3.4 4.3V10.8C3.4 15.3 6.3 19 9.7 20.8L12.6 19.1V13.1L15.1 11.7V8.4L9.2 11.7V16.9C6.9 15.5 5.3 13 5.3 10.6V5.7C7.1 4.7 9.5 4.1 12 4.1C13.8 4.1 15.4 4.4 16.8 4.9L18.4 3.7C16.5 2.7 14.3 2.2 12 2.2Z" fill="#d50000"/>' +
+      '<path d="M18.9 4.5L10.7 9.2V11.6L18.5 7.2V10.6C18.5 14.5 15.7 17.8 12 19.6C11.4 19.9 10.9 20.1 10.4 20.3L12 21.8C16.6 20 20.6 15.8 20.6 10.8V5.1L18.9 4.5Z" fill="currentColor"/>' +
+      "</svg>"
+    );
+  }
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" ' +
+    'aria-hidden="true" style="display:block;flex:0 0 20px;">' +
+    '<rect x="4" y="8" width="13" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="2.1"/>' +
+    '<path d="M3 11.8L9.6 17.8L20.5 3.6" fill="none" stroke="#c62828" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>' +
+    "</svg>"
+  );
+}
+
+function renderServiceTitle(titleEl, station, text) {
+  if (!titleEl) {
+    return;
+  }
+  if (!station) {
+    titleEl.textContent = text;
+    return;
+  }
+  const sig = `${station.service}|${text}`;
+  if (titleEl.dataset.brandSig === sig) {
+    return;
+  }
+  titleEl.dataset.brandSig = sig;
+  titleEl.style.display = "flex";
+  titleEl.style.alignItems = "center";
+  titleEl.style.gap = "8px";
+
+  const logoWrap = document.createElement("span");
+  logoWrap.style.cssText =
+    "display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;";
+  logoWrap.innerHTML = createServiceLogoSvg(station.service);
+
+  const label = document.createElement("span");
+  label.textContent = text;
+  label.style.cssText = "min-width:0;overflow:hidden;text-overflow:ellipsis;";
+
+  titleEl.replaceChildren(logoWrap, label);
+}
+
 function discoverStations(hass) {
   const byDevice = new Map();
   const entities = hass?.entities || {};
@@ -234,9 +285,16 @@ function discoverStations(hass) {
     let station = byDevice.get(reg.device_id);
     if (!station) {
       const device = devices[reg.device_id];
+      const manufacturer = String(device?.manufacturer || "").toLowerCase();
+      const rawName = String(device?.name || "");
+      const isFsr =
+        manufacturer.includes("fireservicerota") ||
+        rawName.startsWith("FireServiceRota");
       station = {
         deviceId: reg.device_id,
         name: extractStationName(device?.name_by_user || device?.name),
+        service: isFsr ? "fireservicerota" : "brandweerrooster",
+        serviceName: isFsr ? "FireServiceRota" : "Brandweerrooster",
         configEntryId: resolveConfigEntryId(device),
         availabilityEntityId: null,
         latestIncidentEntityId: null,
@@ -922,8 +980,11 @@ class BrandweerroosterCard extends HTMLElement {
     const station = resolveTargetStation(this._hass, this._config);
     const r = this._refs;
 
-    r.title.textContent =
-      this._config.title || station?.name || t.defaultTitle;
+    renderServiceTitle(
+      r.title,
+      station,
+      this._config.title || station?.name || station?.serviceName || t.defaultTitle
+    );
 
     if (!station) {
       r.noStation.textContent = t.noStation;
@@ -1676,8 +1737,14 @@ class BrandweerroosterAlertCard extends HTMLElement {
     }
 
     const r = this._refs;
-    r.title.textContent =
-      this._config.title || station?.name || t.alertCardDefaultTitle;
+    renderServiceTitle(
+      r.title,
+      station,
+      this._config.title ||
+        station?.name ||
+        station?.serviceName ||
+        t.alertCardDefaultTitle
+    );
     r.btnConfirm.textContent = t.confirmResponse;
     r.btnDecline.textContent = t.declineResponse;
 
@@ -2638,8 +2705,14 @@ class BrandweerroosterMapCard extends HTMLElement {
     const station = resolveTargetStation(this._hass, this._config);
     const r = this._refs;
 
-    r.title.textContent =
-      this._config.title || station?.name || t.mapCardDefaultTitle;
+    renderServiceTitle(
+      r.title,
+      station,
+      this._config.title ||
+        station?.name ||
+        station?.serviceName ||
+        t.mapCardDefaultTitle
+    );
 
     if (!station) {
       this._pendingStationMarker = null;

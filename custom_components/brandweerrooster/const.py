@@ -11,6 +11,55 @@ LOGGER: Logger = getLogger(__package__)
 DOMAIN = "brandweerrooster"
 ATTRIBUTION = "Data provided by Brandweerrooster"
 
+HOST_BRANDWEERROOSTER = "www.brandweerrooster.nl"
+HOST_FIRESERVICEROTA = "www.fireservicerota.co.uk"
+DEFAULT_HOST = HOST_BRANDWEERROOSTER
+SUPPORTED_HOSTS = (
+    HOST_BRANDWEERROOSTER,
+    HOST_FIRESERVICEROTA,
+)
+SERVICE_NAME_BRANDWEERROOSTER = "Brandweerrooster"
+SERVICE_NAME_FIRESERVICEROTA = "FireServiceRota"
+
+
+def normalize_host(raw: str | None) -> str:
+    """Normalize a configured Brandweerrooster/FSR host name."""
+    text = (raw or "").strip().lower()
+    for prefix in ("https://", "http://", "wss://", "ws://"):
+        if text.startswith(prefix):
+            text = text[len(prefix) :]
+            break
+    host = text.split("/", maxsplit=1)[0].strip()
+    return host or DEFAULT_HOST
+
+
+def resolve_service_name(host: str | None) -> str:
+    """Return the human-readable service name matching the configured host."""
+    if "fireservicerota" in normalize_host(host):
+        return SERVICE_NAME_FIRESERVICEROTA
+    return SERVICE_NAME_BRANDWEERROOSTER
+
+
+def build_base_url(host: str | None) -> str:
+    """Build the HTTPS base URL for the configured host."""
+    return f"https://{normalize_host(host)}"
+
+
+def build_api_url(host: str | None) -> str:
+    """Build the REST API v2 base URL for the configured host."""
+    return f"{build_base_url(host)}/api/v2"
+
+
+def build_oauth_token_url(host: str | None) -> str:
+    """Build the OAuth2 token endpoint URL for the configured host."""
+    return f"{build_base_url(host)}/oauth/token"
+
+
+def build_ws_url(host: str | None) -> str:
+    """Build the ActionCable WebSocket URL for the configured host."""
+    return f"wss://{normalize_host(host)}/cable"
+
+
 DEFAULT_SCAN_INTERVAL_MINUTES = 5
 MIN_SCAN_INTERVAL_MINUTES = 1
 MAX_SCAN_INTERVAL_MINUTES = 60
@@ -26,7 +75,7 @@ INCIDENT_TYPE_ALERT = "incident_alert"
 ACTIVE_ALERT_FALLBACK_WINDOW = timedelta(minutes=10)
 INACTIVE_INCIDENT_STATES = frozenset({"finished", "failed"})
 
-WS_BASE_URL = "wss://www.brandweerrooster.nl/cable"
+WS_BASE_URL = build_ws_url(DEFAULT_HOST)
 WS_CHANNEL_INCIDENTS = "IncidentNotificationsChannel"
 WS_RECONNECT_INITIAL_DELAY = 5
 WS_RECONNECT_MAX_DELAY = 300

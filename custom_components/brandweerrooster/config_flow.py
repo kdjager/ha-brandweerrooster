@@ -10,7 +10,12 @@ from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 from homeassistant import config_entries
-from homeassistant.const import CONF_PASSWORD, CONF_SCAN_INTERVAL, CONF_USERNAME
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_SCAN_INTERVAL,
+    CONF_USERNAME,
+)
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -29,11 +34,15 @@ from .const import (
     CONF_STATION_NAME,
     CONF_USER_ID,
     DEFAULT_ALERT_FILTER,
+    DEFAULT_HOST,
     DEFAULT_SCAN_INTERVAL_MINUTES,
     DOMAIN,
+    HOST_BRANDWEERROOSTER,
+    HOST_FIRESERVICEROTA,
     LOGGER,
     MAX_SCAN_INTERVAL_MINUTES,
     MIN_SCAN_INTERVAL_MINUTES,
+    normalize_host,
 )
 
 if TYPE_CHECKING:
@@ -166,28 +175,57 @@ def _build_station_options(
     }
 
 
-def _credentials_schema(default_username: str | None = None) -> vol.Schema:
-    """Build the username/password form schema."""
+def _build_unique_id(host: str, user_id: int, group_id: int) -> str:
+    """Build a config entry unique ID, preserving legacy Brandweerrooster IDs."""
+    normalized = normalize_host(host)
+    if normalized == DEFAULT_HOST:
+        return f"{user_id}_{group_id}"
+    return f"{normalized}_{user_id}_{group_id}"
+
+
+def _credentials_schema(
+    default_username: str | None = None,
+    default_host: str = DEFAULT_HOST,
+    *,
+    include_host: bool = True,
+) -> vol.Schema:
+    """Build the service host and username/password form schema."""
     username_default: Any = (
         default_username if default_username is not None else vol.UNDEFINED
     )
-    return vol.Schema(
-        {
-            vol.Required(
-                CONF_USERNAME,
-                default=username_default,
-            ): selector.TextSelector(
-                selector.TextSelectorConfig(
-                    type=selector.TextSelectorType.EMAIL,
+    fields: dict[Any, Any] = {}
+    if include_host:
+        fields[vol.Required(CONF_HOST, default=normalize_host(default_host))] = (
+            selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(
+                            value=HOST_BRANDWEERROOSTER,
+                            label=f"Brandweerrooster ({HOST_BRANDWEERROOSTER})",
+                        ),
+                        selector.SelectOptionDict(
+                            value=HOST_FIRESERVICEROTA,
+                            label=f"FireServiceRota ({HOST_FIRESERVICEROTA})",
+                        ),
+                    ],
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                    custom_value=True,
                 ),
+            )
+        )
+    fields[vol.Required(CONF_USERNAME, default=username_default)] = (
+        selector.TextSelector(
+            selector.TextSelectorConfig(
+                type=selector.TextSelectorType.EMAIL,
             ),
-            vol.Required(CONF_PASSWORD): selector.TextSelector(
-                selector.TextSelectorConfig(
-                    type=selector.TextSelectorType.PASSWORD,
-                ),
-            ),
-        },
+        )
     )
+    fields[vol.Required(CONF_PASSWORD)] = selector.TextSelector(
+        selector.TextSelectorConfig(
+            type=selector.TextSelectorType.PASSWORD,
+        ),
+    )
+    return vol.Schema(fields)
 
 
 def _station_schema(
@@ -237,6 +275,7 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         """Initialize the config flow."""
+        self._host: str = DEFAULT_HOST
         self._username: str = ""
         self._password: str = ""
         self._user_id: int = 0
@@ -250,11 +289,13 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            host = normalize_host(user_input.get(CONF_HOST, DEFAULT_HOST))
             username = user_input[CONF_USERNAME].strip()
             password = user_input[CONF_PASSWORD]
             errors = await self._async_authenticate_and_load_stations(
                 username=username,
                 password=password,
+                host=host,
             )
             if not errors:
                 if len(self._stations) == 1:
@@ -265,9 +306,17 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         default_username = (
             user_input.get(CONF_USERNAME) if user_input is not None else None
         )
+        default_host = (
+            normalize_host(user_input.get(CONF_HOST, DEFAULT_HOST))
+            if user_input is not None
+            else DEFAULT_HOST
+        )
         return self.async_show_form(
             step_id="user",
-            data_schema=_credentials_schema(default_username),
+            data_schema=_credentials_schema(
+                default_username,
+                default_host=default_host,
+            ),
             errors=errors,
         )
 
@@ -299,6 +348,7 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> config_entries.ConfigFlowResult:
         """Confirm updated credentials during re-authentication."""
         reauth_entry = self._get_reauth_entry()
+        entry_host = normalize_host(reauth_entry.data.get(CONF_HOST))
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -307,10 +357,15 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             errors = await self._async_authenticate_and_load_stations(
                 username=username,
                 password=password,
+                host=entry_host,
             )
             if not errors:
                 configured_group_id = int(reauth_entry.data[CONF_GROUP_ID])
-                expected_unique_id = f"{self._user_id}_{configured_group_id}"
+                expected_unique_id = _build_unique_id(
+                    entry_host,
+                    self._user_id,
+                    configured_group_id,
+                )
                 await self.async_set_unique_id(expected_unique_id)
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
 
@@ -335,7 +390,11 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reauth_confirm",
             description_placeholders={"station_name": station_name},
-            data_schema=_credentials_schema(default_username),
+            data_schema=_credentials_schema(
+                default_username,
+                default_host=entry_host,
+                include_host=False,
+            ),
             errors=errors,
         )
 
@@ -348,11 +407,15 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            host = normalize_host(
+                user_input.get(CONF_HOST, reconfigure_entry.data.get(CONF_HOST))
+            )
             username = user_input[CONF_USERNAME].strip()
             password = user_input[CONF_PASSWORD]
             errors = await self._async_authenticate_and_load_stations(
                 username=username,
                 password=password,
+                host=host,
             )
             if not errors:
                 if len(self._stations) == 1:
@@ -368,9 +431,18 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             if user_input is not None
             else reconfigure_entry.data.get(CONF_USERNAME)
         )
+        default_host = (
+            normalize_host(user_input.get(CONF_HOST))
+            if user_input is not None and user_input.get(CONF_HOST)
+            else normalize_host(reconfigure_entry.data.get(CONF_HOST))
+        )
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=_credentials_schema(default_username),
+            data_schema=_credentials_schema(
+                default_username,
+                default_host=default_host,
+                include_host=True,
+            ),
             errors=errors,
         )
 
@@ -402,12 +474,15 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         username: str,
         password: str,
+        host: str = DEFAULT_HOST,
     ) -> dict[str, str]:
         """Validate credentials and populate active stations, returning any errors."""
+        normalized_host = normalize_host(host)
         try:
             user_data, groups = await self._fetch_account_details(
                 username=username,
                 password=password,
+                host=normalized_host,
             )
         except BrandweerroosterApiClientAuthenticationError as exception:
             LOGGER.warning("Authentication failed: %s", exception)
@@ -431,6 +506,7 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         if not stations:
             return {"base": "no_memberships"}
 
+        self._host = normalized_host
         self._username = username
         self._password = password
         self._user_id = user_id
@@ -440,6 +516,7 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     def _build_entry_data(self, station: dict[str, Any]) -> dict[str, Any]:
         """Build the config entry data payload for a chosen station."""
         return {
+            CONF_HOST: self._host,
             CONF_USERNAME: self._username,
             CONF_PASSWORD: self._password,
             CONF_USER_ID: self._user_id,
@@ -453,7 +530,11 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         station: dict[str, Any],
     ) -> config_entries.ConfigFlowResult:
         """Create the config entry for the chosen station."""
-        unique_id = f"{self._user_id}_{station['group_id']}"
+        unique_id = _build_unique_id(
+            self._host,
+            self._user_id,
+            int(station["group_id"]),
+        )
         await self.async_set_unique_id(unique_id)
         self._abort_if_unique_id_configured()
 
@@ -468,7 +549,11 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         station: dict[str, Any],
     ) -> config_entries.ConfigFlowResult:
         """Update and reload an existing entry after reconfiguration."""
-        new_unique_id = f"{self._user_id}_{station['group_id']}"
+        new_unique_id = _build_unique_id(
+            self._host,
+            self._user_id,
+            int(station["group_id"]),
+        )
         if new_unique_id != reconfigure_entry.unique_id:
             await self.async_set_unique_id(new_unique_id)
             self._abort_if_unique_id_configured()
@@ -484,12 +569,14 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self,
         username: str,
         password: str,
+        host: str = DEFAULT_HOST,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Validate credentials and fetch current user and groups."""
         client = BrandweerroosterApiClient(
             username=username,
             password=password,
             session=async_get_clientsession(self.hass),
+            host=host,
         )
         user_data = await client.async_get_current_user()
         groups = await client.async_get_groups()

@@ -2,9 +2,10 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect to Brandweerrooster",
-        "description": "Log in with your Brandweerrooster account.",
+        "title": "Connect to Brandweerrooster / FireServiceRota",
+        "description": "Choose your service (Brandweerrooster or FireServiceRota) and log in with your account.",
         "data": {
+          "host": "Service",
           "username": "Email address",
           "password": "Password"
         }
@@ -25,9 +26,10 @@
         }
       },
       "reconfigure": {
-        "title": "Reconfigure Brandweerrooster",
-        "description": "Update your Brandweerrooster credentials or switch stations.",
+        "title": "Reconfigure Brandweerrooster / FireServiceRota",
+        "description": "Update your service (Brandweerrooster or FireServiceRota), credentials, or switch stations.",
         "data": {
+          "host": "Service",
           "username": "Email address",
           "password": "Password"
         }

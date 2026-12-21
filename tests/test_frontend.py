@@ -134,6 +134,8 @@ def test_map_card_definitions_present_in_bundle() -> None:
         "_createStationMarkerElement",
         "_createIncidentMarkerElement",
         "#1e88e5",
+        "createServiceLogoSvg",
+        "FireServiceRota",
     ):
         assert token in content
 
@@ -180,9 +182,13 @@ async def test_register_frontend_registers_static_path_and_module_once(
 
 
 def test_manifest_declares_frontend_after_dependencies() -> None:
-    """manifest.json loads Brandweerrooster after frontend and http."""
+    """manifest.json and hacs.json declare combined branding and load order."""
     manifest = json.loads((INTEGRATION_DIR / "manifest.json").read_text("utf-8"))
+    assert manifest["name"] == "Brandweerrooster / FireServiceRota"
     assert manifest["after_dependencies"] == ["frontend", "http"]
+
+    hacs = json.loads((INTEGRATION_DIR.parent.parent / "hacs.json").read_text("utf-8"))
+    assert hacs["name"] == "Brandweerrooster / FireServiceRota"
 
 
 def test_brand_icons_exist_with_expected_dimensions() -> None:

@@ -1,6 +1,6 @@
 {
   "domain": "brandweerrooster",
-  "name": "Brandweerrooster",
+  "name": "Brandweerrooster / FireServiceRota",
   "after_dependencies": [
     "frontend",
     "http"

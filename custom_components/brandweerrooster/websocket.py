@@ -29,6 +29,7 @@ from .const import (
     WS_RECEIVE_TIMEOUT,
     WS_RECONNECT_INITIAL_DELAY,
     WS_RECONNECT_MAX_DELAY,
+    build_ws_url,
 )
 
 if TYPE_CHECKING:
@@ -50,6 +51,7 @@ class BrandweerroosterIncidentWebsocket:
         group_id: int,
         on_incident: Callable[[dict[str, Any]], Any],
         *,
+        host: str | None = None,
         on_auth_error: Callable[[], None] | None = None,
         reconnect_initial_delay: float = WS_RECONNECT_INITIAL_DELAY,
         reconnect_max_delay: float = WS_RECONNECT_MAX_DELAY,
@@ -61,6 +63,13 @@ class BrandweerroosterIncidentWebsocket:
         self._client = client
         self._group_id = group_id
         self._on_incident = on_incident
+        client_host = getattr(client, "host", None)
+        if host is not None:
+            self._ws_url = build_ws_url(host)
+        elif isinstance(client_host, str) and client_host.strip():
+            self._ws_url = build_ws_url(client_host)
+        else:
+            self._ws_url = WS_BASE_URL
         self._on_auth_error = on_auth_error
         self._reconnect_initial_delay = reconnect_initial_delay
         self._reconnect_max_delay = reconnect_max_delay
@@ -165,7 +174,7 @@ class BrandweerroosterIncidentWebsocket:
 
     async def _async_run_connection(self, token: str) -> _ConnectionOutcome:
         """Open a WebSocket session, subscribe, and process incoming frames."""
-        url = f"{WS_BASE_URL}?{urlencode({'access_token': token})}"
+        url = f"{self._ws_url}?{urlencode({'access_token': token})}"
         subscribed = False
 
         try:

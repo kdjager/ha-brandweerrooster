@@ -7,13 +7,21 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from homeassistant.const import CONF_HOST
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, CONF_STATION_NAME, DOMAIN
+from .const import (
+    ATTRIBUTION,
+    CONF_STATION_NAME,
+    DOMAIN,
+    build_base_url,
+    normalize_host,
+    resolve_service_name,
+)
 from .coordinator import BrandweerroosterDataUpdateCoordinator
 
 if TYPE_CHECKING:
@@ -39,16 +47,19 @@ class BrandweerroosterEntity(
         super().__init__(coordinator)
         entry = coordinator.config_entry
         station_name = entry.data.get(CONF_STATION_NAME, entry.title)
+        host = normalize_host(entry.data.get(CONF_HOST))
+        service_name = resolve_service_name(host)
 
         self._unsub_expiry: CALLBACK_TYPE | None = None
+        self._attr_attribution = f"Data provided by {service_name}"
         self._attr_unique_id = f"{entry.entry_id}_{entity_key}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
-            name=f"Brandweerrooster ({station_name})",
-            manufacturer="Brandweerrooster",
-            model="Brandweerrooster API",
+            name=f"{service_name} ({station_name})",
+            manufacturer=service_name,
+            model=f"{service_name} API",
             entry_type=DeviceEntryType.SERVICE,
-            configuration_url="https://www.brandweerrooster.nl",
+            configuration_url=build_base_url(host),
         )
 
     def _get_refresh_expiry(self) -> datetime | None:

@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from homeassistant.const import (
+    CONF_HOST,
     CONF_PASSWORD,
     CONF_USERNAME,
     EVENT_HOMEASSISTANT_STOP,
@@ -24,7 +25,7 @@ from homeassistant.loader import async_get_loaded_integration
 
 from .api import BrandweerroosterApiClient
 from .blueprints import async_install_blueprints
-from .const import CONF_GROUP_ID, DOMAIN
+from .const import CONF_GROUP_ID, DOMAIN, normalize_host
 from .coordinator import BrandweerroosterDataUpdateCoordinator
 from .data import BrandweerroosterData
 from .frontend import async_register_frontend
@@ -66,10 +67,12 @@ async def async_setup_entry(
 ) -> bool:
     """Set up this integration using UI."""
     session = async_get_clientsession(hass)
+    host = normalize_host(entry.data.get(CONF_HOST))
     client = BrandweerroosterApiClient(
         username=entry.data[CONF_USERNAME],
         password=entry.data[CONF_PASSWORD],
         session=session,
+        host=host,
     )
     coordinator = BrandweerroosterDataUpdateCoordinator(
         hass=hass,
@@ -89,6 +92,7 @@ async def async_setup_entry(
         client=client,
         group_id=int(entry.data[CONF_GROUP_ID]),
         on_incident=coordinator.async_handle_ws_incident,
+        host=host,
         on_auth_error=lambda: entry.async_start_reauth(hass),
     )
     entry.runtime_data.websocket = websocket

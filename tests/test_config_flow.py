@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant import config_entries
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -35,7 +35,9 @@ from custom_components.brandweerrooster.const import (
     CONF_MEMBERSHIP_ID,
     CONF_STATION_NAME,
     CONF_USER_ID,
+    DEFAULT_HOST,
     DOMAIN,
+    HOST_FIRESERVICEROTA,
 )
 
 from .conftest import MULTI_STATION_USER, SAMPLE_GROUPS, SINGLE_STATION_USER
@@ -189,6 +191,7 @@ async def test_user_flow_single_station_creates_entry(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Kazerne Centrum"
     assert result["data"] == {
+        CONF_HOST: DEFAULT_HOST,
         CONF_USERNAME: "firefighter@brandweer.nl",
         CONF_PASSWORD: "secret-password",
         CONF_USER_ID: 42,
@@ -231,6 +234,7 @@ async def test_user_flow_multiple_stations_shows_picker(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Kazerne Noord"
     assert result["data"] == {
+        CONF_HOST: DEFAULT_HOST,
         CONF_USERNAME: "firefighter@brandweer.nl",
         CONF_PASSWORD: "secret-password",
         CONF_USER_ID: 42,
@@ -665,3 +669,110 @@ def test_strings_and_translations_match() -> None:
 
     assert strings == en
     assert _extract_keys(strings) == _extract_keys(nl)
+
+
+async def test_user_flow_fireservicerota_and_coexistence(
+    hass: HomeAssistant,
+    mock_api_client: AsyncMock,  # noqa: ARG001
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """FireServiceRota entry uses FSR host and coexists with Brandweerrooster."""
+    nl_entry = _create_mock_entry(user_id=42, group_id=10)
+    nl_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USER},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_HOST: HOST_FIRESERVICEROTA,
+            CONF_USERNAME: "ff@fireservicerota.co.uk",
+            CONF_PASSWORD: "secret-password",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_HOST] == HOST_FIRESERVICEROTA
+    assert result["result"].unique_id == f"{HOST_FIRESERVICEROTA}_42_10"
+    assert mock_setup_entry.await_count >= 1
+    assert any(
+        call.args[1].unique_id == f"{HOST_FIRESERVICEROTA}_42_10"
+        for call in mock_setup_entry.await_args_list
+    )
+
+
+async def test_reauth_and_reconfigure_fireservicerota_host(
+    hass: HomeAssistant,
+    mock_api_client: AsyncMock,
+    mock_setup_entry: AsyncMock,
+) -> None:
+    """Reauth preserves FSR host and reconfigure can switch from NL to FSR."""
+    fsr_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Station UK",
+        unique_id=f"{HOST_FIRESERVICEROTA}_42_10",
+        data={
+            CONF_HOST: HOST_FIRESERVICEROTA,
+            CONF_USERNAME: "ff@fireservicerota.co.uk",
+            CONF_PASSWORD: "old",
+            CONF_USER_ID: 42,
+            CONF_MEMBERSHIP_ID: 1001,
+            CONF_GROUP_ID: 10,
+            CONF_STATION_NAME: "Station UK",
+        },
+    )
+    fsr_entry.add_to_hass(hass)
+
+    reauth = await fsr_entry.start_reauth_flow(hass)
+    reauth = await hass.config_entries.flow.async_configure(
+        reauth["flow_id"],
+        {
+            CONF_USERNAME: "ff@fireservicerota.co.uk",
+            CONF_PASSWORD: "new-password",
+        },
+    )
+    assert reauth["type"] is FlowResultType.ABORT
+    assert reauth["reason"] == "reauth_successful"
+    assert fsr_entry.data[CONF_HOST] == HOST_FIRESERVICEROTA
+    assert fsr_entry.data[CONF_PASSWORD] == "new-password"
+    await hass.async_block_till_done()
+    assert mock_setup_entry.await_count >= 1
+
+    mock_api_client.async_get_current_user.return_value = MULTI_STATION_USER
+    nl_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Kazerne Centrum",
+        unique_id="42_20",
+        data={
+            CONF_HOST: DEFAULT_HOST,
+            CONF_USERNAME: "ff@brandweer.nl",
+            CONF_PASSWORD: "old",
+            CONF_USER_ID: 42,
+            CONF_MEMBERSHIP_ID: 1002,
+            CONF_GROUP_ID: 20,
+            CONF_STATION_NAME: "Kazerne Centrum",
+        },
+    )
+    nl_entry.add_to_hass(hass)
+
+    reconf = await nl_entry.start_reconfigure_flow(hass)
+    reconf = await hass.config_entries.flow.async_configure(
+        reconf["flow_id"],
+        {
+            CONF_HOST: HOST_FIRESERVICEROTA,
+            CONF_USERNAME: "ff@fireservicerota.co.uk",
+            CONF_PASSWORD: "updated-password",
+        },
+    )
+    assert reconf["type"] is FlowResultType.FORM
+    assert reconf["step_id"] == "reconfigure_membership"
+    reconf = await hass.config_entries.flow.async_configure(
+        reconf["flow_id"],
+        {CONF_GROUP_ID: "20"},
+    )
+    assert reconf["type"] is FlowResultType.ABORT
+    assert reconf["reason"] == "reconfigure_successful"
+    assert nl_entry.data[CONF_HOST] == HOST_FIRESERVICEROTA
+    assert nl_entry.unique_id == f"{HOST_FIRESERVICEROTA}_42_20"
+    await hass.async_block_till_done()

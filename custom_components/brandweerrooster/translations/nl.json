@@ -2,9 +2,10 @@
   "config": {
     "step": {
       "user": {
-        "title": "Verbinden met Brandweerrooster",
-        "description": "Log in met je Brandweerrooster-account.",
+        "title": "Verbinden met Brandweerrooster / FireServiceRota",
+        "description": "Kies je dienst (Brandweerrooster of FireServiceRota) en log in met je account.",
         "data": {
+          "host": "Dienst",
           "username": "E-mailadres",
           "password": "Wachtwoord"
         }
@@ -25,9 +26,10 @@
         }
       },
       "reconfigure": {
-        "title": "Brandweerrooster opnieuw configureren",
-        "description": "Werk je Brandweerrooster-inloggegevens bij of kies een andere kazerne.",
+        "title": "Brandweerrooster / FireServiceRota opnieuw configureren",
+        "description": "Werk je dienst (Brandweerrooster of FireServiceRota) of inloggegevens bij of kies een andere kazerne.",
         "data": {
+          "host": "Dienst",
           "username": "E-mailadres",
           "password": "Wachtwoord"
         }

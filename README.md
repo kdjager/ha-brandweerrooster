@@ -1,4 +1,4 @@
-# Brandweerrooster voor Home Assistant
+# Brandweerrooster / FireServiceRota voor Home Assistant
 
 ## Blueprints
 
