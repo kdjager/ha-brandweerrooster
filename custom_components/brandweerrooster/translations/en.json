@@ -122,6 +122,26 @@
       },
       "station_location": {
         "name": "Station location"
+      },
+      "availability_requirement": {
+        "name": "{requirement_name}",
+        "state": {
+          "below_required": "Below required",
+          "on_required": "On required",
+          "below_buffer": "Below buffer",
+          "on_buffer": "On buffer",
+          "above_buffer": "Above buffer"
+        }
+      },
+      "availability_requirement_skill": {
+        "name": "{requirement_name} — {skill_name}",
+        "state": {
+          "below_required": "Below required",
+          "on_required": "On required",
+          "below_buffer": "Below buffer",
+          "on_buffer": "On buffer",
+          "above_buffer": "Above buffer"
+        }
       }
     }
   },
@@ -243,6 +263,44 @@
     },
     "extra_fields_descriptions": {
       "task_ids": "Only trigger when the incident involves one or more of the selected vehicles/tasks. Leave empty to trigger for all alerts."
+    }
+  },
+  "issues": {
+    "websocket_disconnected": {
+      "title": "Real-time alerts disconnected for {station_name}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Reconnect real-time alerts for {station_name}",
+            "description": "The real-time WebSocket connection to {service_name} for {station_name} has failed repeatedly. Scheduled polling continues in the background, but live incident alerts may be delayed. Submit to immediately reconnect and refresh data."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "This station integration is currently not loaded."
+        }
+      }
+    },
+    "api_rate_limited": {
+      "title": "{service_name} API rate limit reached for {station_name}",
+      "description": "{service_name} temporarily rate-limited API requests for {station_name}. The current polling interval is {scan_interval} minutes. Consider increasing the polling interval in the integration options. This issue clears automatically once polling succeeds again."
+    },
+    "api_communication_error": {
+      "title": "Cannot reach {service_name} for {station_name}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Retry connection to {service_name}",
+            "description": "Repeated attempts to reach {service_name} for {station_name} have failed (last error: {error}). Submit to trigger an immediate refresh."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "This station integration is currently not loaded."
+        }
+      }
+    },
+    "station_missing_coordinates": {
+      "title": "Station GPS coordinates missing for {station_name}",
+      "description": "{service_name} did not return GPS coordinates for {station_name}. The station marker, incident distance, and driving route cannot be shown on maps until coordinates are configured for this station in {service_name}. This issue clears automatically once coordinates become available."
     }
   }
 }

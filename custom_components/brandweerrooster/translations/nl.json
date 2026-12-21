@@ -122,6 +122,26 @@
       },
       "station_location": {
         "name": "Kazernelocatie"
+      },
+      "availability_requirement": {
+        "name": "{requirement_name}",
+        "state": {
+          "below_required": "Onderbezet",
+          "on_required": "Op minimum",
+          "below_buffer": "Onder buffer",
+          "on_buffer": "Op buffer",
+          "above_buffer": "Boven buffer"
+        }
+      },
+      "availability_requirement_skill": {
+        "name": "{requirement_name} — {skill_name}",
+        "state": {
+          "below_required": "Onderbezet",
+          "on_required": "Op minimum",
+          "below_buffer": "Onder buffer",
+          "on_buffer": "Op buffer",
+          "above_buffer": "Boven buffer"
+        }
       }
     }
   },
@@ -243,6 +263,44 @@
     },
     "extra_fields_descriptions": {
       "task_ids": "Alleen triggeren wanneer de melding betrekking heeft op een of meer van de geselecteerde voertuigen/taken. Laat leeg om voor alle meldingen te triggeren."
+    }
+  },
+  "issues": {
+    "websocket_disconnected": {
+      "title": "Realtime meldingen verbroken voor {station_name}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Realtime meldingen opnieuw verbinden voor {station_name}",
+            "description": "De realtime WebSocket-verbinding met {service_name} voor {station_name} is herhaaldelijk mislukt. Het periodiek ophalen gaat door op de achtergrond, maar live meldingen kunnen vertraagd binnenkomen. Bevestig om direct opnieuw te verbinden en gegevens te verversen."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "Deze kazerne-integratie is momenteel niet geladen."
+        }
+      }
+    },
+    "api_rate_limited": {
+      "title": "{service_name} API-limiet bereikt voor {station_name}",
+      "description": "{service_name} heeft API-verzoeken voor {station_name} tijdelijk beperkt. Het huidige verversingsinterval is {scan_interval} minuten. Overweeg het verversingsinterval te verhogen in de integratie-instellingen. Deze melding verdwijnt automatisch zodra het ophalen weer lukt."
+    },
+    "api_communication_error": {
+      "title": "Kan {service_name} niet bereiken voor {station_name}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Verbinding met {service_name} opnieuw proberen",
+            "description": "Herhaalde pogingen om {service_name} voor {station_name} te bereiken zijn mislukt (laatste fout: {error}). Bevestig om direct opnieuw te verversen."
+          }
+        },
+        "abort": {
+          "entry_not_loaded": "Deze kazerne-integratie is momenteel niet geladen."
+        }
+      }
+    },
+    "station_missing_coordinates": {
+      "title": "GPS-coördinaten ontbreken voor kazerne {station_name}",
+      "description": "{service_name} heeft geen GPS-coördinaten teruggegeven voor {station_name}. De kazernemarkering, afstand tot het incident en rijroute kunnen niet op kaarten worden getoond totdat de coördinaten in {service_name} zijn ingesteld. Deze melding verdwijnt automatisch zodra de coördinaten beschikbaar zijn."
     }
   }
 }

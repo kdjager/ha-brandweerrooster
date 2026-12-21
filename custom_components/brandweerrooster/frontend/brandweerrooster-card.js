@@ -9,6 +9,10 @@ const ALERT_CARD_TAG = "brandweerrooster-alert-card";
 const ALERT_EDITOR_TAG = "brandweerrooster-alert-card-editor";
 const MAP_CARD_TAG = "brandweerrooster-map-card";
 const MAP_EDITOR_TAG = "brandweerrooster-map-card-editor";
+const STATION_AVAILABILITY_CARD_TAG =
+  "brandweerrooster-station-availability-card";
+const STATION_AVAILABILITY_EDITOR_TAG =
+  "brandweerrooster-station-availability-card-editor";
 const OSRM_ROUTE_BASE = "https://router.project-osrm.org/route/v1/driving";
 
 const STRINGS = {
@@ -65,6 +69,29 @@ const STRINGS = {
     editorShowRoute: "Show fastest driving route",
     editorActiveAlertOnly: "Only show incident marker during active alert",
     editorMapHeight: "Map height (px)",
+    stationAvailDefaultTitle: "Station availability",
+    levelBelowRequired: "Below required",
+    levelOnRequired: "On required",
+    levelBelowBuffer: "Below buffer",
+    levelOnBuffer: "On buffer",
+    levelAboveBuffer: "Above buffer",
+    serviceInService: "In service",
+    serviceOutOfService: "Out of service",
+    requirementLabel: "Requirement",
+    availableCrew: "Available crew",
+    skillsSection: "Skills",
+    uncheckedSkillsSection: "Other skills",
+    noRequirements:
+      "No availability requirements found for this station.",
+    noAvailableUsers: "No available users",
+    minLabel: "Min",
+    bufferLabel: "Buffer",
+    standbyLabel: "Standby",
+    editorRequirement: "Availability requirement",
+    editorAutoRequirement: "Automatic (first requirement)",
+    editorShowSelector: "Show requirement selector on card",
+    editorShowMemberNames: "Show available user names",
+    editorShowUncheckedSkills: "Show unchecked skills",
   },
   nl: {
     defaultTitle: "Brandweerrooster",
@@ -120,6 +147,29 @@ const STRINGS = {
     editorShowRoute: "Snelste autoroute tonen",
     editorActiveAlertOnly: "Meldingsmarker alleen tonen bij actieve melding",
     editorMapHeight: "Kaarthoogte (px)",
+    stationAvailDefaultTitle: "Kazernebezetting",
+    levelBelowRequired: "Onderbezet",
+    levelOnRequired: "Op minimum",
+    levelBelowBuffer: "Onder buffer",
+    levelOnBuffer: "Op buffer",
+    levelAboveBuffer: "Boven buffer",
+    serviceInService: "In dienst",
+    serviceOutOfService: "Buiten dienst",
+    requirementLabel: "Bezettingseis",
+    availableCrew: "Beschikbare bezetting",
+    skillsSection: "Functies",
+    uncheckedSkillsSection: "Overige functies",
+    noRequirements:
+      "Geen bezettingseisen gevonden voor deze kazerne.",
+    noAvailableUsers: "Niemand beschikbaar",
+    minLabel: "Min",
+    bufferLabel: "Buffer",
+    standbyLabel: "Reserve",
+    editorRequirement: "Bezettingseis",
+    editorAutoRequirement: "Automatisch (eerste bezettingseis)",
+    editorShowSelector: "Keuzemenu op kaart tonen",
+    editorShowMemberNames: "Namen van beschikbare gebruikers tonen",
+    editorShowUncheckedSkills: "Niet-gecontroleerde functies tonen",
   },
 };
 
@@ -224,55 +274,6 @@ function resolveConfigEntryId(device) {
   return null;
 }
 
-function createServiceLogoSvg(service) {
-  if (service === "fireservicerota") {
-    return (
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" ' +
-      'aria-hidden="true" style="display:block;flex:0 0 20px;">' +
-      '<path d="M12 2L3.5 5.2V11.2C3.5 16.5 7.2 20.6 12 22V14.3L9.6 15.6V10.6L14.5 7.9L16 5.2L12 2Z" fill="#d50000" opacity="0"/>' +
-      '<path d="M12 2.2C8.8 2.2 5.6 3.1 3.4 4.3V10.8C3.4 15.3 6.3 19 9.7 20.8L12.6 19.1V13.1L15.1 11.7V8.4L9.2 11.7V16.9C6.9 15.5 5.3 13 5.3 10.6V5.7C7.1 4.7 9.5 4.1 12 4.1C13.8 4.1 15.4 4.4 16.8 4.9L18.4 3.7C16.5 2.7 14.3 2.2 12 2.2Z" fill="#d50000"/>' +
-      '<path d="M18.9 4.5L10.7 9.2V11.6L18.5 7.2V10.6C18.5 14.5 15.7 17.8 12 19.6C11.4 19.9 10.9 20.1 10.4 20.3L12 21.8C16.6 20 20.6 15.8 20.6 10.8V5.1L18.9 4.5Z" fill="currentColor"/>' +
-      "</svg>"
-    );
-  }
-  return (
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" ' +
-    'aria-hidden="true" style="display:block;flex:0 0 20px;">' +
-    '<rect x="4" y="8" width="13" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="2.1"/>' +
-    '<path d="M3 11.8L9.6 17.8L20.5 3.6" fill="none" stroke="#c62828" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>' +
-    "</svg>"
-  );
-}
-
-function renderServiceTitle(titleEl, station, text) {
-  if (!titleEl) {
-    return;
-  }
-  if (!station) {
-    titleEl.textContent = text;
-    return;
-  }
-  const sig = `${station.service}|${text}`;
-  if (titleEl.dataset.brandSig === sig) {
-    return;
-  }
-  titleEl.dataset.brandSig = sig;
-  titleEl.style.display = "flex";
-  titleEl.style.alignItems = "center";
-  titleEl.style.gap = "8px";
-
-  const logoWrap = document.createElement("span");
-  logoWrap.style.cssText =
-    "display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;";
-  logoWrap.innerHTML = createServiceLogoSvg(station.service);
-
-  const label = document.createElement("span");
-  label.textContent = text;
-  label.style.cssText = "min-width:0;overflow:hidden;text-overflow:ellipsis;";
-
-  titleEl.replaceChildren(logoWrap, label);
-}
-
 function discoverStations(hass) {
   const byDevice = new Map();
   const entities = hass?.entities || {};
@@ -300,11 +301,13 @@ function discoverStations(hass) {
         latestIncidentEntityId: null,
         activeAlertEntityId: null,
         stationLocationEntityId: null,
+        requirementEntityIds: [],
       };
       byDevice.set(reg.device_id, station);
     }
 
     const key = reg.translation_key;
+    const stateAttrs = hass?.states?.[entityId]?.attributes;
     if (
       entityId.startsWith("sensor.") &&
       (key === "availability" ||
@@ -327,6 +330,14 @@ function discoverStations(hass) {
     ) {
       station.stationLocationEntityId = entityId;
     } else if (
+      entityId.startsWith("sensor.") &&
+      (key === "availability_requirement" ||
+        (stateAttrs &&
+          stateAttrs.requirement_id !== undefined &&
+          Array.isArray(stateAttrs.skills)))
+    ) {
+      station.requirementEntityIds.push(entityId);
+    } else if (
       entityId.startsWith("binary_sensor.") &&
       (key === "active_alert" ||
         entityId.endsWith("_active_alert") ||
@@ -334,6 +345,23 @@ function discoverStations(hass) {
     ) {
       station.activeAlertEntityId = entityId;
     }
+  }
+
+  for (const station of byDevice.values()) {
+    station.requirementEntityIds.sort((a, b) => {
+      const attrsA = hass?.states?.[a]?.attributes || {};
+      const attrsB = hass?.states?.[b]?.attributes || {};
+      const orderA =
+        typeof attrsA.order === "number" ? attrsA.order : 999999;
+      const orderB =
+        typeof attrsB.order === "number" ? attrsB.order : 999999;
+      if (orderA !== orderB) {
+        return orderA - orderB;
+      }
+      const nameA = String(attrsA.requirement_name || a);
+      const nameB = String(attrsB.requirement_name || b);
+      return nameA.localeCompare(nameB);
+    });
   }
 
   return Array.from(byDevice.values()).sort((a, b) =>
@@ -980,11 +1008,8 @@ class BrandweerroosterCard extends HTMLElement {
     const station = resolveTargetStation(this._hass, this._config);
     const r = this._refs;
 
-    renderServiceTitle(
-      r.title,
-      station,
-      this._config.title || station?.name || station?.serviceName || t.defaultTitle
-    );
+    r.title.textContent =
+      this._config.title || station?.name || station?.serviceName || t.defaultTitle;
 
     if (!station) {
       r.noStation.textContent = t.noStation;
@@ -1737,14 +1762,11 @@ class BrandweerroosterAlertCard extends HTMLElement {
     }
 
     const r = this._refs;
-    renderServiceTitle(
-      r.title,
-      station,
+    r.title.textContent =
       this._config.title ||
-        station?.name ||
-        station?.serviceName ||
-        t.alertCardDefaultTitle
-    );
+      station?.name ||
+      station?.serviceName ||
+      t.alertCardDefaultTitle;
     r.btnConfirm.textContent = t.confirmResponse;
     r.btnDecline.textContent = t.declineResponse;
 
@@ -2705,14 +2727,11 @@ class BrandweerroosterMapCard extends HTMLElement {
     const station = resolveTargetStation(this._hass, this._config);
     const r = this._refs;
 
-    renderServiceTitle(
-      r.title,
-      station,
+    r.title.textContent =
       this._config.title ||
-        station?.name ||
-        station?.serviceName ||
-        t.mapCardDefaultTitle
-    );
+      station?.name ||
+      station?.serviceName ||
+      t.mapCardDefaultTitle;
 
     if (!station) {
       this._pendingStationMarker = null;
@@ -3010,6 +3029,806 @@ class BrandweerroosterMapCardEditor extends HTMLElement {
   }
 }
 
+const STATION_AVAILABILITY_STYLES = `
+  .meta-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.82rem;
+    color: var(--secondary-text-color);
+  }
+  .meta-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+    color: var(--primary-text-color);
+    font-weight: 500;
+  }
+  .meta-chip.in-service {
+    background: color-mix(in srgb, var(--success-color, #43a047) 16%, transparent);
+    color: var(--success-color, #2e7d32);
+  }
+  .meta-chip.out-of-service {
+    background: color-mix(in srgb, var(--error-color, #db4437) 16%, transparent);
+    color: var(--error-color, #c62828);
+  }
+  .req-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .req-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.35));
+    background: var(--card-background-color, #fff);
+    color: var(--primary-text-color);
+    font-size: 0.88rem;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+    line-height: 1.2;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .req-pill:hover {
+    border-color: var(--primary-color, #03a9f4);
+  }
+  .req-pill.is-selected {
+    background: var(--primary-color, #03a9f4);
+    border-color: var(--primary-color, #03a9f4);
+    color: var(--text-primary-color, #fff);
+    font-weight: 600;
+  }
+  .req-pill-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: 0 0 8px;
+    background: var(--secondary-text-color);
+  }
+  .req-pill-dot.dot-below_required {
+    background: #e53935;
+  }
+  .req-pill-dot.dot-on_required {
+    background: #fb8c00;
+  }
+  .req-pill-dot.dot-below_buffer,
+  .req-pill-dot.dot-on_buffer {
+    background: #f9a825;
+  }
+  .req-pill-dot.dot-above_buffer {
+    background: #43a047;
+  }
+  .req-pill.is-selected .req-pill-dot {
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.8);
+  }
+  .section-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--secondary-text-color);
+  }
+  .skills-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .skill-row {
+    border-radius: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.2));
+    border-left: 4px solid var(--secondary-text-color);
+    background: color-mix(in srgb, var(--card-background-color, #fff) 96%, var(--primary-text-color) 4%);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .skill-row.border-below_required {
+    border-left-color: #e53935;
+  }
+  .skill-row.border-on_required {
+    border-left-color: #fb8c00;
+  }
+  .skill-row.border-below_buffer,
+  .skill-row.border-on_buffer {
+    border-left-color: #f9a825;
+  }
+  .skill-row.border-above_buffer {
+    border-left-color: #43a047;
+  }
+  .skill-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .skill-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .skill-icon {
+    width: 20px;
+    height: 20px;
+    object-fit: contain;
+    flex: 0 0 20px;
+  }
+  .skill-name {
+    font-weight: 600;
+    font-size: 0.92rem;
+    color: var(--primary-text-color);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .skill-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .skill-count {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--primary-text-color);
+  }
+  .members-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 2px;
+  }
+  .member-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent);
+    color: var(--primary-text-color);
+  }
+  .member-chip.is-standby {
+    background: color-mix(in srgb, #f9a825 18%, transparent);
+  }
+  .member-empty {
+    font-size: 0.78rem;
+    font-style: italic;
+    color: var(--secondary-text-color);
+  }
+`;
+
+const WARNING_LEVEL_KEYS = {
+  below_required: "below_required",
+  on_required: "on_required",
+  below_buffer: "below_buffer",
+  on_buffer: "on_buffer",
+  above_buffer: "above_buffer",
+};
+
+function warningLevelLabel(level, t) {
+  switch (level) {
+    case "below_required":
+      return t.levelBelowRequired;
+    case "on_required":
+      return t.levelOnRequired;
+    case "below_buffer":
+      return t.levelBelowBuffer;
+    case "on_buffer":
+      return t.levelOnBuffer;
+    case "above_buffer":
+      return t.levelAboveBuffer;
+    default:
+      return t.unknown;
+  }
+}
+
+function warningLevelClass(level) {
+  return WARNING_LEVEL_KEYS[level] || "unknown";
+}
+
+function formatRequirementOptionLabel(entityId, state) {
+  const attrs = state?.attributes || {};
+  const name = attrs.requirement_name || attrs.friendly_name || entityId;
+  const code = attrs.short_code;
+  if (code && !String(name).includes(code)) {
+    return `${name} (${code})`;
+  }
+  return String(name);
+}
+
+class BrandweerroosterStationAvailabilityCard extends HTMLElement {
+  static getConfigElement() {
+    return document.createElement(STATION_AVAILABILITY_EDITOR_TAG);
+  }
+
+  static getStubConfig() {
+    return {
+      show_selector: true,
+      show_member_names: true,
+      show_unchecked_skills: false,
+    };
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._domReady = false;
+    this._refs = {};
+    this._selectedEntityId = null;
+  }
+
+  setConfig(config) {
+    const prevReqEntity = this._config?.requirement_entity || null;
+    this._config = {
+      show_selector: true,
+      show_member_names: true,
+      show_unchecked_skills: false,
+      ...(config || {}),
+    };
+    const nextReqEntity = this._config.requirement_entity || null;
+    if (prevReqEntity !== nextReqEntity) {
+      this._selectedEntityId = nextReqEntity;
+    }
+    this._ensureDom();
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._ensureDom();
+    this._render();
+  }
+
+  getCardSize() {
+    return 4;
+  }
+
+  _ensureDom() {
+    if (this._domReady) {
+      return;
+    }
+    this._domReady = true;
+
+    const style = document.createElement("style");
+    style.textContent = CARD_STYLES + STATION_AVAILABILITY_STYLES;
+
+    const card = document.createElement("ha-card");
+    card.innerHTML = `
+      <div class="header">
+        <div class="title-wrap">
+          <h2 class="title" data-ref="title"></h2>
+          <div class="subtitle" data-ref="subtitle"></div>
+        </div>
+      </div>
+      <div class="empty-state hidden" data-ref="emptyState"></div>
+      <div class="req-pills hidden" role="tablist" data-ref="selectorPills"></div>
+      <div class="meta-row hidden" data-ref="metaRow"></div>
+      <div class="section-label hidden" data-ref="skillsLabel"></div>
+      <div class="skills-list hidden" data-ref="skillsList"></div>
+      <div class="section-label hidden" data-ref="uncheckedLabel"></div>
+      <div class="skills-list hidden" data-ref="uncheckedList"></div>
+      <div class="members-wrap hidden" data-ref="fallbackMembers"></div>
+    `;
+
+    this.shadowRoot.append(style, card);
+    for (const el of card.querySelectorAll("[data-ref]")) {
+      this._refs[el.dataset.ref] = el;
+    }
+  }
+
+  _resolveRequirementEntityId(station) {
+    const reqIds = station?.requirementEntityIds || [];
+    if (reqIds.length === 0) {
+      return null;
+    }
+    if (this._selectedEntityId && reqIds.includes(this._selectedEntityId)) {
+      return this._selectedEntityId;
+    }
+    if (
+      this._config.requirement_entity &&
+      reqIds.includes(this._config.requirement_entity)
+    ) {
+      return this._config.requirement_entity;
+    }
+    if (this._config.requirement_id !== undefined) {
+      const targetId = Number(this._config.requirement_id);
+      const match = reqIds.find(
+        (eid) =>
+          Number(this._hass?.states?.[eid]?.attributes?.requirement_id) ===
+          targetId
+      );
+      if (match) {
+        return match;
+      }
+    }
+    return reqIds[0];
+  }
+
+  _createMemberChip(member, t) {
+    const chip = document.createElement("span");
+    chip.className = "member-chip";
+    const name =
+      typeof member === "string"
+        ? member
+        : member?.name || t.unknown;
+    if (member && typeof member === "object" && member.standby === true) {
+      chip.classList.add("is-standby");
+      chip.textContent = `${name} (${t.standbyLabel})`;
+    } else {
+      chip.textContent = name;
+    }
+    return chip;
+  }
+
+  _createSkillRow(skill, t, showMemberNames) {
+    const levelKey = warningLevelClass(skill.level);
+    const row = document.createElement("div");
+    row.className = `skill-row border-${levelKey}`;
+
+    const top = document.createElement("div");
+    top.className = "skill-top";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "skill-title";
+
+    if (isSafeHttpsUrl(skill.icon_url)) {
+      const img = document.createElement("img");
+      img.className = "skill-icon";
+      img.src = skill.icon_url;
+      img.alt = "";
+      img.loading = "lazy";
+      titleWrap.appendChild(img);
+    }
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "skill-name";
+    nameEl.textContent = skill.name || skill.short_code || t.unknown;
+    titleWrap.appendChild(nameEl);
+
+    const right = document.createElement("div");
+    right.className = "skill-right";
+
+    const countEl = document.createElement("span");
+    countEl.className = "skill-count";
+    const assigned = Number(skill.assigned_count ?? skill.available_count ?? 0);
+    const minReq = Number(skill.minimum ?? 0);
+    countEl.textContent = minReq > 0 ? `${assigned}/${minReq}` : String(assigned);
+    right.appendChild(countEl);
+
+    top.append(titleWrap, right);
+    row.appendChild(top);
+
+    if (showMemberNames) {
+      const members =
+        Array.isArray(skill.available_members) &&
+        skill.available_members.length > 0
+          ? skill.available_members
+          : Array.isArray(skill.available_users)
+            ? skill.available_users
+            : [];
+      if (members.length > 0) {
+        const wrap = document.createElement("div");
+        wrap.className = "members-wrap";
+        for (const member of members) {
+          wrap.appendChild(this._createMemberChip(member, t));
+        }
+        row.appendChild(wrap);
+      } else {
+        const empty = document.createElement("div");
+        empty.className = "member-empty";
+        empty.textContent = t.noAvailableUsers;
+        row.appendChild(empty);
+      }
+    }
+
+    return row;
+  }
+
+  _render() {
+    if (!this._domReady || !this._hass) {
+      return;
+    }
+    const t = getStrings(this._hass);
+    const r = this._refs;
+    const station = resolveTargetStation(this._hass, this._config);
+    const titleText =
+      this._config.title || (station ? station.name : t.stationAvailDefaultTitle);
+    r.title.textContent = titleText;
+
+    if (!station) {
+      r.subtitle.textContent = "";
+      r.emptyState.textContent = t.noStation;
+      r.emptyState.classList.remove("hidden");
+      r.selectorPills.classList.add("hidden");
+      r.metaRow.classList.add("hidden");
+      r.skillsLabel.classList.add("hidden");
+      r.skillsList.classList.add("hidden");
+      r.uncheckedLabel.classList.add("hidden");
+      r.uncheckedList.classList.add("hidden");
+      r.fallbackMembers.classList.add("hidden");
+      return;
+    }
+
+    const reqIds = station.requirementEntityIds || [];
+    const activeEntityId = this._resolveRequirementEntityId(station);
+    if (!activeEntityId) {
+      r.subtitle.textContent = t.stationAvailDefaultTitle;
+      r.emptyState.textContent = t.noRequirements;
+      r.emptyState.classList.remove("hidden");
+      r.selectorPills.classList.add("hidden");
+      r.metaRow.classList.add("hidden");
+      r.skillsLabel.classList.add("hidden");
+      r.skillsList.classList.add("hidden");
+      r.uncheckedLabel.classList.add("hidden");
+      r.uncheckedList.classList.add("hidden");
+      r.fallbackMembers.classList.add("hidden");
+      return;
+    }
+
+    r.emptyState.classList.add("hidden");
+    const reqState = this._hass.states[activeEntityId];
+    const attrs = reqState?.attributes || {};
+
+    r.subtitle.textContent = formatRequirementOptionLabel(
+      activeEntityId,
+      reqState
+    );
+
+    const showSelector =
+      this._config.show_selector !== false && reqIds.length > 1;
+    r.selectorPills.classList.toggle("hidden", !showSelector);
+    if (showSelector) {
+      r.selectorPills.setAttribute("aria-label", t.requirementLabel);
+      const pillNodes = reqIds.map((eid) => {
+        const st = this._hass.states[eid];
+        const stAttrs = st?.attributes || {};
+        const reqName = stAttrs.requirement_name || stAttrs.friendly_name || eid;
+        const reqLevelKey = warningLevelClass(stAttrs.warning_level || st?.state);
+        const isSelected = eid === activeEntityId;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = isSelected ? "req-pill is-selected" : "req-pill";
+        btn.setAttribute("role", "tab");
+        btn.setAttribute("aria-selected", isSelected ? "true" : "false");
+
+        const dot = document.createElement("span");
+        dot.className = `req-pill-dot dot-${reqLevelKey}`;
+        btn.appendChild(dot);
+
+        const label = document.createElement("span");
+        label.textContent = String(reqName);
+        btn.appendChild(label);
+
+        btn.addEventListener("click", () => {
+          this._selectedEntityId = eid;
+          this._render();
+        });
+        return btn;
+      });
+      r.selectorPills.replaceChildren(...pillNodes);
+    }
+
+    // Meta row: service_level, total available crew, next change
+    const metaNodes = [];
+    if (attrs.service_level) {
+      const chip = document.createElement("span");
+      const inService = attrs.service_level === "in_service";
+      chip.className = `meta-chip ${inService ? "in-service" : "out-of-service"}`;
+      chip.textContent = inService
+        ? t.serviceInService
+        : t.serviceOutOfService;
+      metaNodes.push(chip);
+    }
+    if (typeof attrs.available_count === "number") {
+      const chip = document.createElement("span");
+      chip.className = "meta-chip";
+      chip.textContent = `${t.availableCrew}: ${attrs.available_count}`;
+      metaNodes.push(chip);
+    }
+    const untilIso = attrs.interval_end || attrs.next_change;
+    if (untilIso) {
+      const chip = document.createElement("span");
+      chip.className = "meta-chip";
+      chip.textContent = `${t.until} ${formatShortTime(untilIso, this._hass.language)}`;
+      metaNodes.push(chip);
+    }
+    r.metaRow.replaceChildren(...metaNodes);
+    r.metaRow.classList.toggle("hidden", metaNodes.length === 0);
+
+    const showMemberNames = this._config.show_member_names !== false;
+    const skills = Array.isArray(attrs.skills) ? attrs.skills : [];
+    r.skillsLabel.textContent = t.skillsSection;
+    r.skillsLabel.classList.toggle("hidden", skills.length === 0);
+    r.skillsList.classList.toggle("hidden", skills.length === 0);
+    if (skills.length > 0) {
+      r.skillsList.replaceChildren(
+        ...skills.map((skill) =>
+          this._createSkillRow(skill, t, showMemberNames)
+        )
+      );
+    } else {
+      r.skillsList.replaceChildren();
+    }
+
+    const showUnchecked = Boolean(this._config.show_unchecked_skills);
+    const uncheckedSkills = Array.isArray(attrs.unchecked_skills)
+      ? attrs.unchecked_skills
+      : [];
+    const renderUnchecked = showUnchecked && uncheckedSkills.length > 0;
+    r.uncheckedLabel.textContent = t.uncheckedSkillsSection;
+    r.uncheckedLabel.classList.toggle("hidden", !renderUnchecked);
+    r.uncheckedList.classList.toggle("hidden", !renderUnchecked);
+    if (renderUnchecked) {
+      r.uncheckedList.replaceChildren(
+        ...uncheckedSkills.map((skill) =>
+          this._createSkillRow(skill, t, showMemberNames)
+        )
+      );
+    } else {
+      r.uncheckedList.replaceChildren();
+    }
+
+    const fallbackUsers =
+      skills.length === 0 && showMemberNames && Array.isArray(attrs.available_members)
+        ? attrs.available_members
+        : skills.length === 0 && showMemberNames && Array.isArray(attrs.available_users)
+          ? attrs.available_users
+          : [];
+    r.fallbackMembers.classList.toggle("hidden", fallbackUsers.length === 0);
+    if (fallbackUsers.length > 0) {
+      r.fallbackMembers.replaceChildren(
+        ...fallbackUsers.map((member) => this._createMemberChip(member, t))
+      );
+    } else {
+      r.fallbackMembers.replaceChildren();
+    }
+  }
+}
+
+class BrandweerroosterStationAvailabilityCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._domReady = false;
+    this._refs = {};
+  }
+
+  setConfig(config) {
+    this._config = { ...(config || {}) };
+    this._ensureDom();
+    this._syncStations();
+    this._syncRequirements();
+    this._syncValues();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._ensureDom();
+    this._syncStations();
+    this._syncRequirements();
+    this._syncValues();
+  }
+
+  _ensureDom() {
+    if (this._domReady) {
+      return;
+    }
+    this._domReady = true;
+
+    const style = document.createElement("style");
+    style.textContent = EDITOR_STYLES;
+
+    const root = document.createElement("div");
+    root.className = "editor";
+    root.innerHTML = `
+      <div class="field">
+        <label data-ref="stationLabel"></label>
+        <select data-ref="stationSelect"></select>
+      </div>
+      <div class="field">
+        <label data-ref="requirementLabel"></label>
+        <select data-ref="requirementSelect"></select>
+      </div>
+      <div class="field">
+        <label data-ref="titleLabel"></label>
+        <input type="text" data-ref="titleInput" />
+      </div>
+      <label class="toggle-row">
+        <input type="checkbox" data-ref="showSelector" />
+        <span data-ref="showSelectorLabel"></span>
+      </label>
+      <label class="toggle-row">
+        <input type="checkbox" data-ref="showMemberNames" />
+        <span data-ref="showMemberNamesLabel"></span>
+      </label>
+      <label class="toggle-row">
+        <input type="checkbox" data-ref="showUncheckedSkills" />
+        <span data-ref="showUncheckedSkillsLabel"></span>
+      </label>
+    `;
+
+    this.shadowRoot.append(style, root);
+    for (const el of root.querySelectorAll("[data-ref]")) {
+      this._refs[el.dataset.ref] = el;
+    }
+
+    this._refs.stationSelect.addEventListener("change", () => {
+      const value = this._refs.stationSelect.value;
+      const next = { ...this._config };
+      delete next.entity;
+      delete next.requirement_entity;
+      delete next.requirement_id;
+      if (value) {
+        next.device_id = value;
+      } else {
+        delete next.device_id;
+      }
+      this._emitConfig(next);
+      this._syncRequirements();
+    });
+
+    this._refs.requirementSelect.addEventListener("change", () => {
+      const value = this._refs.requirementSelect.value;
+      const next = { ...this._config };
+      delete next.requirement_id;
+      if (value) {
+        next.requirement_entity = value;
+      } else {
+        delete next.requirement_entity;
+      }
+      this._emitConfig(next);
+    });
+
+    this._refs.titleInput.addEventListener("input", () => {
+      const next = { ...this._config };
+      const title = this._refs.titleInput.value.trim();
+      if (title) {
+        next.title = title;
+      } else {
+        delete next.title;
+      }
+      this._emitConfig(next);
+    });
+
+    this._refs.showSelector.addEventListener("change", () => {
+      this._emitConfig({
+        ...this._config,
+        show_selector: this._refs.showSelector.checked,
+      });
+    });
+
+    this._refs.showMemberNames.addEventListener("change", () => {
+      this._emitConfig({
+        ...this._config,
+        show_member_names: this._refs.showMemberNames.checked,
+      });
+    });
+
+    this._refs.showUncheckedSkills.addEventListener("change", () => {
+      this._emitConfig({
+        ...this._config,
+        show_unchecked_skills: this._refs.showUncheckedSkills.checked,
+      });
+    });
+  }
+
+  _syncStations() {
+    if (!this._domReady || !this._hass) {
+      return;
+    }
+    const t = getStrings(this._hass);
+    const stations = discoverStations(this._hass);
+    const select = this._refs.stationSelect;
+    const desiredKeys = ["", ...stations.map((s) => s.deviceId)].join("|");
+
+    if (select.dataset.keys !== desiredKeys) {
+      select.dataset.keys = desiredKeys;
+      select.replaceChildren();
+
+      const autoOption = document.createElement("option");
+      autoOption.value = "";
+      autoOption.textContent = t.editorAutoStation;
+      select.appendChild(autoOption);
+
+      for (const station of stations) {
+        const option = document.createElement("option");
+        option.value = station.deviceId;
+        option.textContent = station.name;
+        select.appendChild(option);
+      }
+    }
+  }
+
+  _syncRequirements() {
+    if (!this._domReady || !this._hass) {
+      return;
+    }
+    const t = getStrings(this._hass);
+    const station = resolveTargetStation(this._hass, this._config);
+    const reqIds = station?.requirementEntityIds || [];
+    const select = this._refs.requirementSelect;
+    const desiredKeys = [
+      "",
+      ...reqIds.map(
+        (eid) =>
+          `${eid}:${formatRequirementOptionLabel(eid, this._hass.states[eid])}`
+      ),
+    ].join("|");
+
+    if (select.dataset.keys !== desiredKeys) {
+      select.dataset.keys = desiredKeys;
+      select.replaceChildren();
+
+      const autoOption = document.createElement("option");
+      autoOption.value = "";
+      autoOption.textContent = t.editorAutoRequirement;
+      select.appendChild(autoOption);
+
+      for (const eid of reqIds) {
+        const option = document.createElement("option");
+        option.value = eid;
+        option.textContent = formatRequirementOptionLabel(
+          eid,
+          this._hass.states[eid]
+        );
+        select.appendChild(option);
+      }
+    }
+  }
+
+  _syncValues() {
+    if (!this._domReady) {
+      return;
+    }
+    const t = getStrings(this._hass);
+    const r = this._refs;
+
+    r.stationLabel.textContent = t.editorStation;
+    r.requirementLabel.textContent = t.editorRequirement;
+    r.titleLabel.textContent = t.editorTitle;
+    r.showSelectorLabel.textContent = t.editorShowSelector;
+    r.showMemberNamesLabel.textContent = t.editorShowMemberNames;
+    r.showUncheckedSkillsLabel.textContent = t.editorShowUncheckedSkills;
+
+    r.stationSelect.value = this._config.device_id || "";
+    r.requirementSelect.value = this._config.requirement_entity || "";
+    if (this.shadowRoot.activeElement !== r.titleInput) {
+      r.titleInput.value = this._config.title || "";
+    }
+    r.showSelector.checked = this._config.show_selector !== false;
+    r.showMemberNames.checked = this._config.show_member_names !== false;
+    r.showUncheckedSkills.checked = Boolean(this._config.show_unchecked_skills);
+  }
+
+  _emitConfig(config) {
+    this._config = config;
+    this.dispatchEvent(
+      new CustomEvent("config-changed", {
+        detail: { config },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+}
+
 if (!customElements.get(CARD_TAG)) {
   customElements.define(CARD_TAG, BrandweerroosterCard);
 }
@@ -3027,6 +3846,18 @@ if (!customElements.get(MAP_CARD_TAG)) {
 }
 if (!customElements.get(MAP_EDITOR_TAG)) {
   customElements.define(MAP_EDITOR_TAG, BrandweerroosterMapCardEditor);
+}
+if (!customElements.get(STATION_AVAILABILITY_CARD_TAG)) {
+  customElements.define(
+    STATION_AVAILABILITY_CARD_TAG,
+    BrandweerroosterStationAvailabilityCard
+  );
+}
+if (!customElements.get(STATION_AVAILABILITY_EDITOR_TAG)) {
+  customElements.define(
+    STATION_AVAILABILITY_EDITOR_TAG,
+    BrandweerroosterStationAvailabilityCardEditor
+  );
 }
 
 window.customCards = window.customCards || [];
@@ -3054,6 +3885,19 @@ if (!window.customCards.some((card) => card.type === MAP_CARD_TAG)) {
     name: "Brandweerrooster Incident Map",
     description:
       "Standard Home Assistant map showing the fire station, incident location, and driving route.",
+    preview: true,
+  });
+}
+if (
+  !window.customCards.some(
+    (card) => card.type === STATION_AVAILABILITY_CARD_TAG
+  )
+) {
+  window.customCards.push({
+    type: STATION_AVAILABILITY_CARD_TAG,
+    name: "Brandweerrooster Station Availability",
+    description:
+      "Select an availability requirement and view full staffing broken down by skill with available user names.",
     preview: true,
   });
 }

@@ -53,6 +53,8 @@ class BrandweerroosterIncidentWebsocket:
         *,
         host: str | None = None,
         on_auth_error: Callable[[], None] | None = None,
+        on_connected: Callable[[], None] | None = None,
+        on_connection_failed: Callable[[int], None] | None = None,
         reconnect_initial_delay: float = WS_RECONNECT_INITIAL_DELAY,
         reconnect_max_delay: float = WS_RECONNECT_MAX_DELAY,
         heartbeat: float = WS_HEARTBEAT_INTERVAL,
@@ -71,6 +73,8 @@ class BrandweerroosterIncidentWebsocket:
         else:
             self._ws_url = WS_BASE_URL
         self._on_auth_error = on_auth_error
+        self._on_connected = on_connected
+        self._on_connection_failed = on_connection_failed
         self._reconnect_initial_delay = reconnect_initial_delay
         self._reconnect_max_delay = reconnect_max_delay
         self._heartbeat = heartbeat
@@ -80,6 +84,26 @@ class BrandweerroosterIncidentWebsocket:
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._stopped = False
+
+    @property
+    def ws_url(self) -> str:
+        """Return the WebSocket endpoint URL without authentication tokens."""
+        return self._ws_url
+
+    @property
+    def group_id(self) -> int:
+        """Return the monitored station group ID."""
+        return self._group_id
+
+    @property
+    def is_connected(self) -> bool:
+        """Return True if the WebSocket connection is currently open."""
+        return self._ws is not None and not self._ws.closed
+
+    @property
+    def is_running(self) -> bool:
+        """Return True if the background listener task is active."""
+        return self._task is not None and not self._task.done() and not self._stopped
 
     def start(self, hass: HomeAssistant, entry: BrandweerroosterConfigEntry) -> None:
         """Start the background WebSocket listener task."""
@@ -110,6 +134,7 @@ class BrandweerroosterIncidentWebsocket:
         delay = self._reconnect_initial_delay
         force_refresh = False
         auth_failures = 0
+        consecutive_failures = 0
 
         try:
             while not self._stopped:
@@ -117,6 +142,8 @@ class BrandweerroosterIncidentWebsocket:
                 if token is None:
                     break
                 if isinstance(token, _RetryLater):
+                    consecutive_failures += 1
+                    self._notify_connection_failed(consecutive_failures)
                     await self._async_wait_backoff(delay)
                     delay = min(delay * 2, self._reconnect_max_delay)
                     continue
@@ -138,6 +165,10 @@ class BrandweerroosterIncidentWebsocket:
                 if result == _ConnectionOutcome.SUBSCRIBED_THEN_CLOSED:
                     delay = self._reconnect_initial_delay
                     auth_failures = 0
+                    consecutive_failures = 0
+                elif result == _ConnectionOutcome.TRANSIENT_ERROR and not self._stopped:
+                    consecutive_failures += 1
+                    self._notify_connection_failed(consecutive_failures)
 
                 if not self._stopped:
                     await self._async_wait_backoff(delay)
@@ -193,6 +224,7 @@ class BrandweerroosterIncidentWebsocket:
                         frame_action = await self._handle_text_message(msg.data)
                         if frame_action == _FrameAction.CONFIRMED:
                             subscribed = True
+                            self._notify_connected()
                         elif frame_action == _FrameAction.REAUTH:
                             return _ConnectionOutcome.AUTH_RETRY
                         elif frame_action == _FrameAction.DISCONNECT:
@@ -323,6 +355,16 @@ class BrandweerroosterIncidentWebsocket:
         """Invoke the optional authentication failure callback."""
         if self._on_auth_error is not None:
             self._on_auth_error()
+
+    def _notify_connected(self) -> None:
+        """Invoke the optional subscription confirmation callback."""
+        if self._on_connected is not None:
+            self._on_connected()
+
+    def _notify_connection_failed(self, consecutive_failures: int) -> None:
+        """Invoke the optional connection failure callback."""
+        if self._on_connection_failed is not None:
+            self._on_connection_failed(consecutive_failures)
 
 
 class _RetryLater:

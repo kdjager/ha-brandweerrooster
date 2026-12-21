@@ -20,6 +20,7 @@ from homeassistant.exceptions import (
     HomeAssistantError,
     ServiceValidationError,
 )
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -34,6 +35,7 @@ from .const import (
     ALERT_FILTER_ALERTED_ONLY,
     ALERT_FILTER_OPTIONS,
     ALERTED_RESPONSE_STATUSES,
+    API_REPAIR_FAILURE_THRESHOLD,
     AVAILABILITY_AVAILABLE,
     AVAILABILITY_UNAVAILABLE,
     CALENDAR_RANGE_CACHE_TTL_SECONDS,
@@ -62,10 +64,28 @@ from .const import (
 from .data import (
     BrandweerroosterAvailability,
     BrandweerroosterAvailabilityCode,
+    BrandweerroosterAvailabilityRequirement,
     BrandweerroosterCoordinatorData,
     BrandweerroosterDutyFunction,
     BrandweerroosterIncident,
+    BrandweerroosterSkill,
     BrandweerroosterTask,
+)
+from .repairs import (
+    ISSUE_API_COMMUNICATION_ERROR,
+    ISSUE_API_RATE_LIMITED,
+    ISSUE_STATION_MISSING_COORDINATES,
+    async_create_repair_issue,
+    async_delete_repair_issue,
+    sanitize_error_placeholder,
+)
+from .station_availability import (
+    build_membership_name_lookup,
+    collect_unresolved_user_ids,
+    filter_station_availability_requirements,
+    needs_membership_lookup,
+    parse_availability_requirement_schedule,
+    parse_skills,
 )
 
 if TYPE_CHECKING:
@@ -87,6 +107,8 @@ _EARTH_RADIUS_KM = 6371.0
 _MAX_LATITUDE = 90.0
 _MAX_LONGITUDE = 180.0
 _COORDINATE_PAIR_LEN = 2
+_LOOKUP_PER_PAGE = 100
+_MAX_LOOKUP_PAGES = 10
 
 
 def _parse_iso_datetime(raw: Any) -> datetime | None:
@@ -973,6 +995,73 @@ class BrandweerroosterDataUpdateCoordinator(
         self._schedule_range_inflight: dict[
             tuple[str, str], asyncio.Task[list[dict[str, Any]]]
         ] = {}
+        self._consecutive_comm_errors = 0
+
+    def _clear_connection_issues(self) -> None:
+        """Reset communication failure counter and clear connection repair issues."""
+        self._consecutive_comm_errors = 0
+        async_delete_repair_issue(
+            self.hass, ISSUE_API_RATE_LIMITED, self.config_entry.entry_id
+        )
+        async_delete_repair_issue(
+            self.hass, ISSUE_API_COMMUNICATION_ERROR, self.config_entry.entry_id
+        )
+
+    def _report_rate_limit_issue(self) -> None:
+        """Raise the rate-limit repair issue and clear generic communication errors."""
+        async_delete_repair_issue(
+            self.hass, ISSUE_API_COMMUNICATION_ERROR, self.config_entry.entry_id
+        )
+        scan_minutes = max(
+            MIN_SCAN_INTERVAL_MINUTES,
+            round(
+                resolve_scan_interval(self.config_entry.options).total_seconds() / 60
+            ),
+        )
+        async_create_repair_issue(
+            self.hass,
+            self.config_entry,
+            ISSUE_API_RATE_LIMITED,
+            severity=ir.IssueSeverity.WARNING,
+            is_fixable=False,
+            extra_placeholders={"scan_interval": str(scan_minutes)},
+        )
+
+    def _report_communication_error_issue(
+        self,
+        exception: BrandweerroosterApiClientError,
+    ) -> None:
+        """Raise a communication repair issue after consecutive API failures."""
+        self._consecutive_comm_errors += 1
+        if self._consecutive_comm_errors >= API_REPAIR_FAILURE_THRESHOLD:
+            async_create_repair_issue(
+                self.hass,
+                self.config_entry,
+                ISSUE_API_COMMUNICATION_ERROR,
+                severity=ir.IssueSeverity.ERROR,
+                is_fixable=True,
+                extra_placeholders={"error": sanitize_error_placeholder(exception)},
+            )
+
+    def _sync_station_coordinates_issue(
+        self,
+        station: dict[str, Any] | None,
+    ) -> None:
+        """Create or clear the missing station GPS coordinates repair issue."""
+        if _resolve_station_coordinates(station) is None:
+            async_create_repair_issue(
+                self.hass,
+                self.config_entry,
+                ISSUE_STATION_MISSING_COORDINATES,
+                severity=ir.IssueSeverity.WARNING,
+                is_fixable=False,
+            )
+        else:
+            async_delete_repair_issue(
+                self.hass,
+                ISSUE_STATION_MISSING_COORDINATES,
+                self.config_entry.entry_id,
+            )
 
     def set_availability_from(self, value: datetime) -> None:
         """Store the selected start date/time for availability updates."""
@@ -986,6 +1075,16 @@ class BrandweerroosterDataUpdateCoordinator(
     def host(self) -> str:
         """Return the normalized API hostname for this config entry."""
         return normalize_host(self.config_entry.data.get(CONF_HOST))
+
+    @property
+    def seen_incident_count(self) -> int:
+        """Return the number of deduplicated incident IDs cached in memory."""
+        return len(self._seen_incident_ids)
+
+    @property
+    def schedule_range_cache_size(self) -> int:
+        """Return the number of cached calendar schedule date ranges."""
+        return len(self._schedule_range_cache)
 
     @property
     def alert_filter(self) -> str:
@@ -1447,6 +1546,200 @@ class BrandweerroosterDataUpdateCoordinator(
             group_id,
         )
 
+    async def _async_fetch_skills(self, group_id: int) -> list[dict[str, Any]]:
+        """Fetch skills/competencies for the station, failing softly if unavailable."""
+        return await self._async_fetch_soft_list(
+            lambda: self.client.async_get_skills(group_id=group_id),
+            "skills",
+            "skills",
+            group_id,
+        )
+
+    async def _async_fetch_availability_requirements(
+        self, group_id: int
+    ) -> list[dict[str, Any]]:
+        """Fetch station availability requirements, failing softly if unavailable."""
+        return await self._async_fetch_soft_list(
+            self.client.async_get_availability_requirements,
+            "availability_requirements",
+            "availability requirements",
+            group_id,
+        )
+
+    async def _async_fetch_paginated_list(
+        self,
+        fetcher: Callable[[int, int], Awaitable[Any]],
+        key: str,
+        label: str,
+        group_id: int | None,
+    ) -> list[dict[str, Any]]:
+        """Fetch a paginated auxiliary list endpoint, failing softly on errors."""
+        items: list[dict[str, Any]] = []
+        for page in range(1, _MAX_LOOKUP_PAGES + 1):
+            try:
+                raw = await fetcher(page, _LOOKUP_PER_PAGE)
+            except BrandweerroosterApiClientError as exception:
+                LOGGER.debug(
+                    "Could not fetch %s (page %s) for station %s: %s",
+                    label,
+                    page,
+                    group_id,
+                    exception,
+                )
+                break
+            page_items = _extract_list(raw, key)
+            if not page_items:
+                break
+            items.extend(page_items)
+            if len(page_items) < _LOOKUP_PER_PAGE:
+                break
+        return items
+
+    async def _async_fetch_memberships(self, group_id: int) -> list[dict[str, Any]]:
+        """Fetch station memberships for name resolution, failing softly on errors."""
+        return await self._async_fetch_paginated_list(
+            lambda page, per_page: self.client.async_get_memberships(
+                group_id=group_id,
+                page=page,
+                per_page=per_page,
+            ),
+            "memberships",
+            "memberships",
+            group_id,
+        )
+
+    async def _async_fetch_users(
+        self,
+        group_id: int | None,
+        *,
+        ids: list[int] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch users for name resolution, failing softly on errors."""
+        return await self._async_fetch_paginated_list(
+            lambda page, per_page: self.client.async_get_users(
+                group_id=group_id,
+                ids=ids,
+                page=page,
+                per_page=per_page,
+            ),
+            "users",
+            "users",
+            group_id,
+        )
+
+    async def _async_resolve_member_name_lookups(
+        self,
+        group_id: int,
+        current_user: dict[str, Any] | None,
+    ) -> tuple[dict[int, str], dict[int, str]]:
+        """Fetch station memberships/users and build ID -> display name lookups."""
+        raw_memberships, raw_users = await asyncio.gather(
+            self._async_fetch_memberships(group_id),
+            self._async_fetch_users(group_id),
+        )
+        all_users: list[dict[str, Any]] = []
+        if isinstance(current_user, dict):
+            all_users.append(current_user)
+        all_users.extend(raw_users)
+
+        by_membership_id, by_user_id = build_membership_name_lookup(
+            raw_memberships,
+            all_users,
+        )
+        missing_user_ids = collect_unresolved_user_ids(
+            raw_memberships,
+            by_user_id.keys(),
+        )
+        if missing_user_ids:
+            extra_users = await self._async_fetch_users(
+                None,
+                ids=missing_user_ids[:_LOOKUP_PER_PAGE],
+            )
+            if extra_users:
+                all_users.extend(extra_users)
+                by_membership_id, by_user_id = build_membership_name_lookup(
+                    raw_memberships,
+                    all_users,
+                )
+
+        if not by_membership_id and raw_memberships:
+            LOGGER.debug(
+                "Could not resolve user names for station %s "
+                "(memberships=%s, users=%s, sample_membership_keys=%s, "
+                "sample_user_keys=%s)",
+                group_id,
+                len(raw_memberships),
+                len(all_users),
+                sorted(raw_memberships[0].keys()) if raw_memberships else [],
+                sorted(all_users[0].keys()) if all_users else [],
+            )
+        return by_membership_id, by_user_id
+
+    async def _async_fetch_requirement_schedule(
+        self, requirement_id: int
+    ) -> dict[str, Any] | None:
+        """Fetch schedule intervals for one availability requirement, softly."""
+        try:
+            raw = await self.client.async_get_availability_requirement_schedule(
+                requirement_id
+            )
+        except BrandweerroosterApiClientError as exception:
+            LOGGER.debug(
+                "Could not fetch schedule for availability requirement %s: %s",
+                requirement_id,
+                exception,
+            )
+            return None
+        return raw if isinstance(raw, dict) else None
+
+    async def _async_build_availability_requirements(  # noqa: PLR0913
+        self,
+        group_id: int,
+        raw_requirements: list[dict[str, Any]],
+        skills: dict[int, BrandweerroosterSkill],
+        station_group_ids: frozenset[int],
+        tasks: dict[int, BrandweerroosterTask],
+        now: datetime,
+        *,
+        current_user: dict[str, Any] | None = None,
+    ) -> dict[int, BrandweerroosterAvailabilityRequirement]:
+        """Fetch schedules and parse current staffing per availability requirement."""
+        filtered = filter_station_availability_requirements(
+            raw_requirements,
+            station_group_ids=station_group_ids,
+            station_task_ids=tasks.keys(),
+        )
+        if not filtered:
+            return {}
+
+        req_ids = [int(item["id"]) for item in filtered]
+        schedules = await asyncio.gather(
+            *(self._async_fetch_requirement_schedule(req_id) for req_id in req_ids)
+        )
+
+        by_membership_id: dict[int, str] = {}
+        by_user_id: dict[int, str] = {}
+        if needs_membership_lookup(schedules, now):
+            (
+                by_membership_id,
+                by_user_id,
+            ) = await self._async_resolve_member_name_lookups(group_id, current_user)
+
+        parsed_by_id: dict[int, BrandweerroosterAvailabilityRequirement] = {}
+        for raw_req, raw_schedule in zip(filtered, schedules, strict=True):
+            parsed = parse_availability_requirement_schedule(
+                raw_req,
+                raw_schedule,
+                now,
+                skills=skills,
+                membership_names_by_id=by_membership_id,
+                user_names_by_id=by_user_id,
+                host=self.host,
+            )
+            if parsed is not None:
+                parsed_by_id[parsed.requirement_id] = parsed
+        return parsed_by_id
+
     async def _async_update_data(self) -> BrandweerroosterCoordinatorData:
         """Update data via the Brandweerrooster API client."""
         self._schedule_range_cache.clear()
@@ -1465,6 +1758,8 @@ class BrandweerroosterDataUpdateCoordinator(
                 raw_tasks,
                 raw_duty_functions,
                 raw_availability_codes,
+                raw_skills,
+                raw_requirements,
             ) = await asyncio.gather(
                 self.client.async_get_groups(),
                 self.client.async_get_membership_schedule(membership_id),
@@ -1472,15 +1767,20 @@ class BrandweerroosterDataUpdateCoordinator(
                 self._async_fetch_tasks(group_id),
                 self._async_fetch_duty_functions(group_id),
                 self._async_fetch_availability_codes(group_id),
+                self._async_fetch_skills(group_id),
+                self._async_fetch_availability_requirements(group_id),
             )
         except BrandweerroosterApiClientAuthenticationError as exception:
+            self._clear_connection_issues()
             raise ConfigEntryAuthFailed(exception) from exception
         except BrandweerroosterApiClientRateLimitError as exception:
+            self._report_rate_limit_issue()
             raise UpdateFailed(
                 exception,
                 retry_after=exception.retry_after,
             ) from exception
         except BrandweerroosterApiClientError as exception:
+            self._report_communication_error_issue(exception)
             raise UpdateFailed(exception) from exception
 
         groups = _extract_list(groups_raw, "groups")
@@ -1494,11 +1794,27 @@ class BrandweerroosterDataUpdateCoordinator(
         alert_filter = self.alert_filter
         station = _find_station(groups, group_id)
         station = await self._async_fetch_station_details(group_id, station)
+        self._clear_connection_issues()
+        self._sync_station_coordinates_issue(station)
         station_group_ids = resolve_station_group_ids(groups, group_id)
         tasks = parse_tasks(
             raw_tasks,
             groups=groups,
             station_group_ids=station_group_ids,
+        )
+        skills = parse_skills(
+            raw_skills,
+            station_group_ids=station_group_ids,
+            host=self.host,
+        )
+        availability_requirements = await self._async_build_availability_requirements(
+            group_id,
+            raw_requirements,
+            skills,
+            station_group_ids,
+            tasks,
+            now,
+            current_user=user,
         )
 
         for raw_incident in incidents:
@@ -1562,4 +1878,6 @@ class BrandweerroosterDataUpdateCoordinator(
             tasks=tasks,
             duty_functions=parse_duty_functions(raw_duty_functions),
             availability_codes=parse_availability_codes(raw_availability_codes),
+            skills=skills,
+            availability_requirements=availability_requirements,
         )

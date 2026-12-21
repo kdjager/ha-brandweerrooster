@@ -20,16 +20,28 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.loader import async_get_loaded_integration
 
 from .api import BrandweerroosterApiClient
 from .blueprints import async_install_blueprints
-from .const import CONF_GROUP_ID, DOMAIN, normalize_host
+from .const import (
+    CONF_GROUP_ID,
+    DOMAIN,
+    WS_REPAIR_FAILURE_THRESHOLD,
+    normalize_host,
+)
 from .coordinator import BrandweerroosterDataUpdateCoordinator
 from .data import BrandweerroosterData
 from .frontend import async_register_frontend
 from .markers import async_register_markers
+from .repairs import (
+    ISSUE_WEBSOCKET_DISCONNECTED,
+    async_clear_entry_issues,
+    async_create_repair_issue,
+    async_delete_repair_issue,
+)
 from .services import async_setup_services
 from .websocket import BrandweerroosterIncidentWebsocket
 
@@ -87,13 +99,32 @@ async def async_setup_entry(
 
     await coordinator.async_config_entry_first_refresh()
 
+    def _on_ws_auth_error() -> None:
+        async_delete_repair_issue(hass, ISSUE_WEBSOCKET_DISCONNECTED, entry.entry_id)
+        entry.async_start_reauth(hass)
+
+    def _on_ws_connected() -> None:
+        async_delete_repair_issue(hass, ISSUE_WEBSOCKET_DISCONNECTED, entry.entry_id)
+
+    def _on_ws_connection_failed(consecutive_failures: int) -> None:
+        if consecutive_failures >= WS_REPAIR_FAILURE_THRESHOLD:
+            async_create_repair_issue(
+                hass,
+                entry,
+                ISSUE_WEBSOCKET_DISCONNECTED,
+                severity=ir.IssueSeverity.WARNING,
+                is_fixable=True,
+            )
+
     websocket = BrandweerroosterIncidentWebsocket(
         session=session,
         client=client,
         group_id=int(entry.data[CONF_GROUP_ID]),
         on_incident=coordinator.async_handle_ws_incident,
         host=host,
-        on_auth_error=lambda: entry.async_start_reauth(hass),
+        on_auth_error=_on_ws_auth_error,
+        on_connected=_on_ws_connected,
+        on_connection_failed=_on_ws_connection_failed,
     )
     entry.runtime_data.websocket = websocket
     websocket.start(hass, entry)
@@ -117,4 +148,13 @@ async def async_unload_entry(
     """Handle removal of an entry."""
     if entry.runtime_data.websocket is not None:
         await entry.runtime_data.websocket.async_stop()
+    async_clear_entry_issues(hass, entry.entry_id)
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(
+    hass: HomeAssistant,
+    entry: BrandweerroosterConfigEntry,
+) -> None:
+    """Clean up repair issues when a config entry is removed."""
+    async_clear_entry_issues(hass, entry.entry_id)

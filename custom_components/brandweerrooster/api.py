@@ -19,6 +19,7 @@ import aiohttp
 
 from .const import (
     DEFAULT_HOST,
+    DEFAULT_REQUIREMENT_SCHEDULE_DAYS,
     DEFAULT_SCHEDULE_LOOKAHEAD_DAYS,
     build_api_url,
     build_oauth_token_url,
@@ -318,6 +319,138 @@ class BrandweerroosterApiClient:
             ),
         )
 
+    async def async_get_skills(
+        self,
+        group_id: int | None = None,
+        *,
+        in_hierarchy: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Get accessible skills/competencies, optionally scoped to a station."""
+        return await self._api_wrapper(
+            method="GET",
+            endpoint=self._build_group_scoped_endpoint(
+                "/skills",
+                group_id,
+                in_hierarchy=in_hierarchy,
+            ),
+        )
+
+    async def async_get_memberships(
+        self,
+        group_id: int | None = None,
+        *,
+        in_hierarchy: bool = True,
+        ids: list[int] | None = None,
+        page: int = 1,
+        per_page: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Get accessible memberships, optionally scoped to a station or IDs."""
+        params: dict[str, str] = {
+            "page": str(page),
+            "per_page": str(per_page),
+        }
+        if group_id is not None:
+            params["group_ids"] = str(group_id)
+            params["in_hierarchy"] = "true" if in_hierarchy else "false"
+        if ids:
+            params["ids"] = ",".join(str(item) for item in ids)
+        return await self._api_wrapper(
+            method="GET",
+            endpoint=f"/memberships?{urlencode(params)}",
+        )
+
+    async def async_get_users(
+        self,
+        group_id: int | None = None,
+        *,
+        in_hierarchy: bool = True,
+        ids: list[int] | None = None,
+        page: int = 1,
+        per_page: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Get accessible users, optionally scoped to a station or user IDs."""
+        params: dict[str, str] = {
+            "page": str(page),
+            "per_page": str(per_page),
+        }
+        if group_id is not None:
+            params["group_ids"] = str(group_id)
+            params["in_hierarchy"] = "true" if in_hierarchy else "false"
+        if ids:
+            params["ids"] = ",".join(str(item) for item in ids)
+        return await self._api_wrapper(
+            method="GET",
+            endpoint=f"/users?{urlencode(params)}",
+        )
+
+    async def async_get_availability_requirements(
+        self,
+        *,
+        ids: list[int] | None = None,
+        include_hidden: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Get all accessible availability requirements."""
+        params: dict[str, str] = {}
+        if ids:
+            params["ids"] = ",".join(str(item) for item in ids)
+        if include_hidden:
+            params["include_hidden"] = "true"
+        endpoint = "/availability_requirements"
+        if params:
+            endpoint = f"{endpoint}?{urlencode(params)}"
+        return await self._api_wrapper(
+            method="GET",
+            endpoint=endpoint,
+        )
+
+    @staticmethod
+    def _align_day_range(
+        start_time: datetime | None,
+        end_time: datetime | None,
+        default_days: int,
+    ) -> tuple[datetime, datetime]:
+        """Align start/end timestamps to local midnight for API caching."""
+        start_ref = (
+            start_time.astimezone()
+            if start_time is not None
+            else datetime.now().astimezone()
+        )
+        start = start_ref.replace(hour=0, minute=0, second=0, microsecond=0)
+        if end_time is None:
+            end = start + timedelta(days=default_days)
+        else:
+            end_ref = end_time.astimezone()
+            end = end_ref.replace(hour=0, minute=0, second=0, microsecond=0)
+            if end < end_ref:
+                end += timedelta(days=1)
+        if end <= start:
+            end = start + timedelta(days=1)
+        return start, end
+
+    async def async_get_availability_requirement_schedule(
+        self,
+        requirement_id: int,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Get status and skill breakdown schedule for one availability requirement."""
+        start, end = self._align_day_range(
+            start_time,
+            end_time,
+            DEFAULT_REQUIREMENT_SCHEDULE_DAYS,
+        )
+        params = urlencode(
+            {
+                "start_time": start.isoformat(),
+                "end_time": end.isoformat(),
+            }
+        )
+        result: dict[str, Any] = await self._api_wrapper(
+            method="GET",
+            endpoint=f"/availability_requirements/{requirement_id}/schedule?{params}",
+        )
+        return result
+
     async def async_get_incident(self, incident_id: int) -> dict[str, Any]:
         """Get full details (including address and coordinates) for one incident."""
         result: dict[str, Any] = await self._api_wrapper(
@@ -345,31 +478,11 @@ class BrandweerroosterApiClient:
         end_time: datetime | None = None,
     ) -> dict[str, Any] | list[dict[str, Any]]:
         """Get combined schedule (duties & availability) aligned to start of day."""
-        start_ref = (
-            start_time.astimezone()
-            if start_time is not None
-            else datetime.now().astimezone()
+        start, end = self._align_day_range(
+            start_time,
+            end_time,
+            DEFAULT_SCHEDULE_LOOKAHEAD_DAYS,
         )
-        start = start_ref.replace(
-            hour=0,
-            minute=0,
-            second=0,
-            microsecond=0,
-        )
-        if end_time is None:
-            end = start + timedelta(days=DEFAULT_SCHEDULE_LOOKAHEAD_DAYS)
-        else:
-            end_ref = end_time.astimezone()
-            end = end_ref.replace(
-                hour=0,
-                minute=0,
-                second=0,
-                microsecond=0,
-            )
-            if end < end_ref:
-                end += timedelta(days=1)
-        if end <= start:
-            end = start + timedelta(days=1)
 
         params = urlencode(
             {

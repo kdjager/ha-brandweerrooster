@@ -55,6 +55,75 @@ class BrandweerroosterAvailabilityCode:
 
 
 @dataclass(frozen=True, slots=True)
+class BrandweerroosterSkill:
+    """Normalized Brandweerrooster skill/competency."""
+
+    skill_id: int
+    name: str
+    short_code: str | None = None
+    description: str | None = None
+    order: int | None = None
+    icon_url: str | None = None
+    icon_dark_url: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BrandweerroosterAvailableMember:
+    """Normalized available crew member entry."""
+
+    name: str
+    membership_id: int | None = None
+    user_id: int | None = None
+    assigned: bool | None = None
+    standby: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BrandweerroosterSkillStatus:
+    """Normalized skill staffing status within an availability requirement interval."""
+
+    skill_id: int
+    name: str
+    short_code: str | None = None
+    icon_url: str | None = None
+    level: str | None = None
+    minimum: int = 0
+    buffer: int = 0
+    assigned_count: int = 0
+    available_count: int = 0
+    available_members: list[BrandweerroosterAvailableMember] = field(
+        default_factory=list
+    )
+    checked: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class BrandweerroosterAvailabilityRequirement:
+    """Normalized station availability requirement (appliance/crewing status)."""
+
+    requirement_id: int
+    name: str
+    short_code: str | None = None
+    html_color: str | None = None
+    composite: bool = False
+    order: int | None = None
+    group_ids: list[int] = field(default_factory=list)
+    task_ids: list[int] = field(default_factory=list)
+    service_level: str | None = None
+    warning_level: str | None = None
+    interval_start: str | None = None
+    interval_end: str | None = None
+    next_change: str | None = None
+    available_members: list[BrandweerroosterAvailableMember] = field(
+        default_factory=list
+    )
+    skill_statuses: list[BrandweerroosterSkillStatus] = field(default_factory=list)
+    unchecked_skill_statuses: list[BrandweerroosterSkillStatus] = field(
+        default_factory=list
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class BrandweerroosterAvailability:
     """Normalized current availability snapshot derived from combined_schedule."""
 
@@ -127,6 +196,10 @@ class BrandweerroosterCoordinatorData:
     )
     availability_codes: dict[int, BrandweerroosterAvailabilityCode] = field(
         default_factory=dict
+    )
+    skills: dict[int, BrandweerroosterSkill] = field(default_factory=dict)
+    availability_requirements: dict[int, BrandweerroosterAvailabilityRequirement] = (
+        field(default_factory=dict)
     )
 
 

@@ -14,7 +14,16 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
 )
 
-from .const import AVAILABILITY_AVAILABLE, AVAILABILITY_UNAVAILABLE
+from .const import (
+    AVAILABILITY_AVAILABLE,
+    AVAILABILITY_UNAVAILABLE,
+    WARNING_LEVEL_ABOVE_BUFFER,
+    WARNING_LEVEL_BELOW_BUFFER,
+    WARNING_LEVEL_BELOW_REQUIRED,
+    WARNING_LEVEL_ON_BUFFER,
+    WARNING_LEVEL_ON_REQUIRED,
+    WARNING_LEVEL_OPTIONS,
+)
 from .coordinator import (
     availability_state_attributes,
     incident_state_attributes,
@@ -27,6 +36,10 @@ from .markers import (
     build_marker_url,
     resolve_entry_station_name,
 )
+from .station_availability import (
+    availability_requirement_attributes,
+    skill_status_attributes,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,7 +49,12 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import StateType
 
     from .coordinator import BrandweerroosterDataUpdateCoordinator
-    from .data import BrandweerroosterConfigEntry, BrandweerroosterCoordinatorData
+    from .data import (
+        BrandweerroosterAvailabilityRequirement,
+        BrandweerroosterConfigEntry,
+        BrandweerroosterCoordinatorData,
+        BrandweerroosterSkillStatus,
+    )
 
 MAX_STATE_LENGTH = 255
 
@@ -132,6 +150,197 @@ async def async_setup_entry(
         )
         for description in SENSOR_DESCRIPTIONS
     )
+
+    known_requirements: set[int] = set()
+    known_requirement_skills: set[tuple[int, int]] = set()
+
+    def _async_add_dynamic_entities() -> None:
+        if coordinator.data is None:
+            return
+        new_entities: list[SensorEntity] = []
+        for req_id, req in coordinator.data.availability_requirements.items():
+            if req_id not in known_requirements:
+                known_requirements.add(req_id)
+                new_entities.append(
+                    BrandweerroosterRequirementSensor(
+                        coordinator=coordinator,
+                        requirement_id=req_id,
+                        requirement_name=req.name,
+                    )
+                )
+            for skill in req.skill_statuses:
+                pair = (req_id, skill.skill_id)
+                if pair not in known_requirement_skills:
+                    known_requirement_skills.add(pair)
+                    new_entities.append(
+                        BrandweerroosterRequirementSkillSensor(
+                            coordinator=coordinator,
+                            requirement_id=req_id,
+                            requirement_name=req.name,
+                            skill_id=skill.skill_id,
+                            skill_name=skill.name,
+                        )
+                    )
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _async_add_dynamic_entities()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_dynamic_entities))
+
+
+def _requirement_icon(level: str | None) -> str:
+    """Return an icon reflecting an availability requirement warning level."""
+    if level == WARNING_LEVEL_BELOW_REQUIRED:
+        return "mdi:shield-alert"
+    if level in (
+        WARNING_LEVEL_ON_REQUIRED,
+        WARNING_LEVEL_BELOW_BUFFER,
+        WARNING_LEVEL_ON_BUFFER,
+    ):
+        return "mdi:shield-half-full"
+    if level == WARNING_LEVEL_ABOVE_BUFFER:
+        return "mdi:shield-check"
+    return "mdi:shield-outline"
+
+
+def _skill_icon(level: str | None) -> str:
+    """Return an icon reflecting a skill staffing warning level."""
+    if level == WARNING_LEVEL_BELOW_REQUIRED:
+        return "mdi:account-alert"
+    if level in (WARNING_LEVEL_ON_BUFFER, WARNING_LEVEL_ABOVE_BUFFER):
+        return "mdi:account-check"
+    return "mdi:account-group"
+
+
+class BrandweerroosterRequirementSensor(BrandweerroosterEntity, SensorEntity):
+    """Sensor representing one station availability requirement status."""
+
+    _attr_translation_key = "availability_requirement"
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(
+        self,
+        coordinator: BrandweerroosterDataUpdateCoordinator,
+        requirement_id: int,
+        requirement_name: str,
+    ) -> None:
+        """Initialize the availability requirement sensor."""
+        super().__init__(
+            coordinator=coordinator,
+            entity_key=f"availability_requirement_{requirement_id}",
+        )
+        self._requirement_id = requirement_id
+        self._attr_options = list(WARNING_LEVEL_OPTIONS)
+        self._attr_translation_placeholders = {"requirement_name": requirement_name}
+
+    @property
+    def _requirement(self) -> BrandweerroosterAvailabilityRequirement | None:
+        """Return the latest requirement snapshot from the coordinator."""
+        if self.coordinator.data is None:
+            return None
+        return self.coordinator.data.availability_requirements.get(self._requirement_id)
+
+    @property
+    def available(self) -> bool:
+        """Return True if the coordinator is healthy and the requirement exists."""
+        return super().available and self._requirement is not None
+
+    @property
+    def native_value(self) -> StateType:
+        """Return the current warning_level for the availability requirement."""
+        req = self._requirement
+        if req is None or req.warning_level not in WARNING_LEVEL_OPTIONS:
+            return None
+        return req.warning_level
+
+    @property
+    def icon(self) -> str:
+        """Return an icon reflecting the current warning level."""
+        req = self._requirement
+        return _requirement_icon(req.warning_level if req is not None else None)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return full requirement metadata, skill breakdown, and available users."""
+        req = self._requirement
+        if req is None:
+            return None
+        return availability_requirement_attributes(req)
+
+
+class BrandweerroosterRequirementSkillSensor(BrandweerroosterEntity, SensorEntity):
+    """Sensor representing one skill's status inside an availability requirement."""
+
+    _attr_translation_key = "availability_requirement_skill"
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(
+        self,
+        coordinator: BrandweerroosterDataUpdateCoordinator,
+        requirement_id: int,
+        requirement_name: str,
+        skill_id: int,
+        skill_name: str,
+    ) -> None:
+        """Initialize the requirement skill sensor."""
+        super().__init__(
+            coordinator=coordinator,
+            entity_key=f"availability_requirement_{requirement_id}_skill_{skill_id}",
+        )
+        self._requirement_id = requirement_id
+        self._skill_id = skill_id
+        self._attr_options = list(WARNING_LEVEL_OPTIONS)
+        self._attr_translation_placeholders = {
+            "requirement_name": requirement_name,
+            "skill_name": skill_name,
+        }
+
+    @property
+    def _requirement_and_skill(
+        self,
+    ) -> tuple[
+        BrandweerroosterAvailabilityRequirement | None,
+        BrandweerroosterSkillStatus | None,
+    ]:
+        """Return the current requirement and matching skill status snapshot."""
+        if self.coordinator.data is None:
+            return (None, None)
+        req = self.coordinator.data.availability_requirements.get(self._requirement_id)
+        if req is None:
+            return (None, None)
+        skill = next(
+            (item for item in req.skill_statuses if item.skill_id == self._skill_id),
+            None,
+        )
+        return (req, skill)
+
+    @property
+    def available(self) -> bool:
+        """Return True if the coordinator is healthy and the skill status exists."""
+        _, skill = self._requirement_and_skill
+        return super().available and skill is not None
+
+    @property
+    def native_value(self) -> StateType:
+        """Return the current warning level for this skill."""
+        _, skill = self._requirement_and_skill
+        if skill is None or skill.level not in WARNING_LEVEL_OPTIONS:
+            return None
+        return skill.level
+
+    @property
+    def icon(self) -> str:
+        """Return an icon reflecting the skill's staffing level."""
+        _, skill = self._requirement_and_skill
+        return _skill_icon(skill.level if skill is not None else None)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return skill staffing counts and available user names."""
+        req, skill = self._requirement_and_skill
+        if req is None or skill is None:
+            return None
+        return skill_status_attributes(req, skill)
 
 
 class BrandweerroosterSensor(BrandweerroosterEntity, SensorEntity):

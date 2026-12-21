@@ -134,10 +134,38 @@ def test_map_card_definitions_present_in_bundle() -> None:
         "_createStationMarkerElement",
         "_createIncidentMarkerElement",
         "#1e88e5",
-        "createServiceLogoSvg",
         "FireServiceRota",
     ):
         assert token in content
+    assert "createServiceLogoSvg" not in content
+    assert "renderServiceTitle" not in content
+
+
+def test_station_availability_card_definitions_present_in_bundle() -> None:
+    """The bundled ES module defines the station availability card and editor."""
+    content = CARD_FILE_PATH.read_text(encoding="utf-8")
+    for token in (
+        "brandweerrooster-station-availability-card",
+        "brandweerrooster-station-availability-card-editor",
+        "Brandweerrooster Station Availability",
+        "requirement_entity",
+        "show_selector",
+        "show_member_names",
+        "show_unchecked_skills",
+        "below_required",
+        "on_required",
+        "below_buffer",
+        "on_buffer",
+        "above_buffer",
+        "requirementEntityIds",
+        "available_members",
+        "req-pills",
+        "req-pill",
+        'role="tablist"',
+    ):
+        assert token in content
+    assert "skill-code" not in content
+    assert "levelPill" not in content
 
 
 async def test_register_frontend_skips_when_http_or_frontend_missing(
