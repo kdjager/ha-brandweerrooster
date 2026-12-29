@@ -16,6 +16,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import EntityCategory
 from homeassistant.helpers import entity_registry as er
 
+from .announcements import announcement_state_attributes
 from .const import (
     AVAILABILITY_AVAILABLE,
     AVAILABILITY_UNAVAILABLE,
@@ -106,6 +107,23 @@ def _station_location_value(
     return name or None
 
 
+def _latest_announcement_value(
+    data: BrandweerroosterCoordinatorData,
+) -> str | None:
+    """Return the latest announcement subject (or first line), truncated."""
+    if not data.announcements:
+        return None
+    latest = data.announcements[0]
+    text = latest.subject
+    if not text and latest.content:
+        text = latest.content.splitlines()[0].strip()
+    if not text:
+        return None
+    if len(text) > MAX_STATE_LENGTH:
+        return f"{text[: MAX_STATE_LENGTH - 1].rstrip()}…"
+    return text
+
+
 SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
     BrandweerroosterSensorEntityDescription(
         key="availability",
@@ -129,6 +147,12 @@ SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
         marker_kind=MARKER_KIND_STATION,
         value_fn=_station_location_value,
         attributes_fn=station_location_attributes,
+    ),
+    BrandweerroosterSensorEntityDescription(
+        key="latest_announcement",
+        translation_key="latest_announcement",
+        value_fn=_latest_announcement_value,
+        attributes_fn=lambda data: announcement_state_attributes(data.announcements),
     ),
 )
 

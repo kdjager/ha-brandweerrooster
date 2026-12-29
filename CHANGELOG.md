@@ -4,12 +4,28 @@ All notable changes to **Brandweerrooster / FireServiceRota for Home Assistant**
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-29
+
+Feature and Quality Scale release adding station announcements, native `EventEntity` support, declarative icons, translated exceptions, strict static typing, and automated CI testing.
+
+### Added
+- **Station announcements (`GET /announcements`)**: Added `announcements.py` parser (HTML-to-plain-text cleanup, trashed/future/expired filtering, safe URL normalization, and aggregate poll vote counts without voter PII), `sensor.latest_announcement` (latest subject + up to 10 recent announcements in size-bounded attributes), and the bundled `custom:brandweerrooster-announcements-card` Lovelace widget with visual editor.
+- **Native `EventEntity` (`event.incident_alert`)**: Added `event.py` recording deduplicated incoming alerts with `prio1`, `prio2`, `prio3`, and `incident_alert` event types for Logbook history and native state-based triggers.
+- **Declarative `icons.json`**: Moved all entity, state, and service icons into `icons.json` (Home Assistant Gold Quality Scale).
+- **Translated exceptions (EN / NL)**: Added 27 localized `exceptions` entries in `strings.json`, `translations/en.json`, and `translations/nl.json`, migrating all Home Assistant exception raises to `translation_domain=DOMAIN` and `translation_key` (Gold Quality Scale).
+- **Stale dynamic sensor cleanup**: Automatically removes deleted availability requirement and skill sensors from the Entity Registry while protecting existing entities against transient API errors.
+- **Wide brand logos**: Added local light and dark landscape logos (`brand/logo.png`, `brand/logo@2x.png`, `brand/dark_logo.png`, `brand/dark_logo@2x.png`).
+- **Static typing & CI automation**: Added `py.typed`, strict `[tool.mypy]` configuration (`mypy==2.5.0`), `./scripts/typecheck`, `.github/workflows/test.yml` (mypy + pytest with >= 95% coverage enforcement), Frontend JS syntax and custom-element verification in `.github/workflows/lint.yml`, weekly grouped Dependabot updates (`.github/dependabot.yml`), and `SECURITY.md`.
 
 ### Changed
-- **Automated CI testing**: Added `.github/workflows/test.yml` running `pytest` on Python 3.14 with >= 95% coverage enforcement and Step Summary output, backed by `requirements_test.txt` and the local `./scripts/test` runner.
-- **Expanded test suite**: Increased automated coverage from 148 tests (92%) to 199 tests (98.8%), adding full `api.py` unit tests (`tests/test_api.py`), translation/manifest/service contract tests (`tests/test_translations.py`), and edge-case coverage across all integration modules.
-- **Dependency updates**: Enabled weekly grouped Dependabot version updates (`.github/dependabot.yml`) for GitHub Actions, Python dev/test dependencies (excluding `homeassistant`), and devcontainer features.
+- **Explicit `PARALLEL_UPDATES`**: Declared `PARALLEL_UPDATES = 0` on coordinator-backed platforms (`binary_sensor`, `calendar`, `event`, `sensor`) and `PARALLEL_UPDATES = 1` on action platforms (`button`, `datetime`).
+- **Diagnostic categorization**: Marked `sensor.station_location` as `EntityCategory.DIAGNOSTIC`.
+- **Non-blocking frontend check**: Offloaded `CARD_FILE_PATH.is_file()` in `frontend.py` to `hass.async_add_executor_job`.
+- **Marketplace README polish**: Wrapped GitHub-only badges and installation steps in `ha-marketplace:exclude` markers.
+- **Expanded test suite**: Grew from 148 tests (92%) to 220 tests (98.5% coverage), adding `tests/test_api.py`, `tests/test_announcements.py`, `tests/test_event.py`, and `tests/test_translations.py`.
+
+### Fixed
+- **Blueprint cache reset on language change**: Properly `await`ed `async_reset_cache()` in `blueprints.py` so Home Assistant immediately refreshes localized blueprints when the language changes (caught by `mypy`).
 
 ## [1.0.0] - 2026-12-21
 

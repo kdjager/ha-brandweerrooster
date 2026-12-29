@@ -16,7 +16,9 @@ Entity IDs follow Home Assistant's naming rules from the device name and the ent
 | `binary_sensor` | `active_alert` | Active alert / Actieve melding | Binary sensor | No |
 | `sensor` | `availability` | Availability / Beschikbaarheid | `enum` (`available`, `unavailable`) | No |
 | `sensor` | `latest_incident` | Latest incident / Laatste melding | Sensor (text, max 255 chars) | No |
-| `sensor` | `station_location` | Station location / Kazernelocatie | Sensor (station name) | No |
+| `sensor` | `station_location` | Station location / Kazernelocatie | Sensor (diagnostic, station name) | No |
+| `sensor` | `latest_announcement` | Latest announcement / Laatste mededeling | Sensor (text, max 255 chars) | No |
+| `event` | `incident_alert` | Incident alert / Melding | Event (`prio1`, `prio2`, `prio3`, `incident_alert`) | No |
 | `sensor` | `availability_requirement_<id>` | `<requirement_name>` | `enum` (5 warning levels) | Yes |
 | `sensor` | `availability_requirement_<id>_skill_<skill_id>` | `<requirement_name> — <skill_name>` | `enum` (5 warning levels) | Yes |
 | `button` | `mark_available` | Mark available / Beschikbaar melden | Button | No |
@@ -96,16 +98,28 @@ Summarizes the most recent matching `incident_alert` for the station.
 
 ### `station_location`
 
-Holds the station's display name and GPS coordinates (fetched from `/groups` and `/groups/{id}` when missing).
+Holds the station's display name and GPS coordinates (fetched from `/groups` and `/groups/{id}` when missing). Categorized under **Diagnostic** (`EntityCategory.DIAGNOSTIC`).
 
 - **State**: Station name.
 - **Icon**: `mdi:fire-station`
 - **Map marker**: Exposes a dynamic fire-station building SVG badge (`entity_picture`) labeled with the station name.
 - **Attributes**: `station_name`, `group_id`, `latitude`, `longitude`.
 
+### `latest_announcement`
+
+Exposes active, non-trashed station announcements fetched from `GET /announcements`.
+
+- **State**: Latest announcement `subject` (falling back to the first line of `content`), truncated to 255 characters.
+- **Icon**: `mdi:bullhorn-outline`
+- **Attributes**:
+  - `announcement_count`: Total number of active announcements.
+  - `announcements`: Newest-first list (capped at 10 items; each item's `content` capped at 600 chars) with `announcement_id`, `subject`, `content`, `creator_name`, `creator_photo_url`, `created_at`, `publish_from`, `publish_until`, `system_announcement`, `attachments`, and `poll`.
+  - Top-level fields for the latest announcement (`announcement_id`, `subject`, `content` capped at 2,000 chars, `creator_name`, `creator_photo_url`, `created_at`, `publish_from`, `publish_until`, `system_announcement`, `attachments`, `poll`).
+  - Polls expose aggregate `votes` and `total_votes` only — raw `voter_ids` are never stored.
+
 ### Dynamic: `availability_requirement_<id>`
 
-Automatically created for every station availability requirement returned by `GET /availability_requirements` (and dynamically registered when new requirements appear on refresh).
+Automatically created for every station availability requirement returned by `GET /availability_requirements`, dynamically registered when new requirements appear, and automatically removed from the Entity Registry once a requirement is deleted (protected against transient API errors).
 
 - **Device class**: `enum`
 - **States (raw / EN / NL)**:
@@ -128,6 +142,18 @@ Automatically created for each skill inside each station availability requiremen
 - **Device class**: `enum` (same 5 warning-level states as above).
 - **Icons**: `mdi:account-alert` (`below_required`), `mdi:account-check` (`on_buffer` / `above_buffer`), `mdi:account-group` (other).
 - **Attributes**: `requirement_id`, `requirement_name`, `requirement_short_code`, `service_level`, `skill_id`, `skill_name`, `short_code`, `icon_url`, `level`, `minimum`, `buffer`, `assigned_count`, `available_count`, `available_users`, `available_members`, `interval_start`, `interval_end`, `next_change`.
+
+---
+
+## Event Entity
+
+### `incident_alert`
+
+Native Home Assistant `EventEntity` (`PARALLEL_UPDATES = 0`, `RestoreEntity`) that records each deduplicated incoming incident alert for this station — providing built-in **Logbook** history and simple state-based automation triggers.
+
+- **Event types**: `prio1`, `prio2`, `prio3`, `incident_alert` (fallback for unknown/missing priorities).
+- **Icon**: `mdi:bell-ring`
+- **Attributes**: Same payload fields as the `brandweerrooster_incident` bus event, excluding `entry_id`.
 
 ---
 

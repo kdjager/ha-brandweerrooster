@@ -68,6 +68,8 @@ jobs:
               "brandweerrooster-station-availability-card-editor",
               "brandweerrooster-incident-stats-card",
               "brandweerrooster-incident-stats-card-editor",
+              "brandweerrooster-announcements-card",
+              "brandweerrooster-announcements-card-editor",
             ];
             for (const tag of expected) {
               if (!src.includes(`"${tag}"`)) {

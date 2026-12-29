@@ -8,7 +8,7 @@
 > [!IMPORTANT]
 > **Unofficial integration / Disclaimer:** This is an independent community project and is **not** officially affiliated with, endorsed by, sponsored by, or maintained by **Brandweerrooster** or **FireServiceRota** (FireServiceRota B.V.). It exclusively uses data and functionality accessible through their **official public API** (REST API v2 and AnyCable WebSocket API) with your own account credentials.
 
-Full-featured Home Assistant integration for **Brandweerrooster** (`www.brandweerrooster.nl`) and **FireServiceRota** (`www.fireservicerota.co.uk`) with real-time WebSocket incident alerts, station crewing breakdowns, availability controls, calendars, statistics, **5 bundled custom Lovelace cards**, and **4 bundled automation blueprints**.
+Full-featured Home Assistant integration for **Brandweerrooster** (`www.brandweerrooster.nl`) and **FireServiceRota** (`www.fireservicerota.co.uk`) with real-time WebSocket incident alerts, station crewing breakdowns, announcements, availability controls, calendars, statistics, **6 bundled custom Lovelace cards**, and **4 bundled automation blueprints**.
 
 Full **English** and **Dutch (Nederlands)** localization is built in across entities, config flows, repair issues, custom cards, and automation blueprints.
 
@@ -17,7 +17,8 @@ Full **English** and **Dutch (Nederlands)** localization is built in across enti
 ## Features
 
 - **Multi-host support**: Works with both **Brandweerrooster** (`www.brandweerrooster.nl`) and **FireServiceRota** (`www.fireservicerota.co.uk`) — even side by side in the same Home Assistant instance.
-- **Real-time alerts**: Instant push delivery for incoming station alerts with strict deduplication (ignoring follow-up attendance updates for the same incident ID).
+- **Real-time alerts**: Instant push delivery for incoming station alerts with strict deduplication (ignoring follow-up attendance updates for the same incident ID), plus a native `event.incident_alert` entity for Logbook history.
+- **Station announcements**: Fetch active station announcements (`GET /announcements`) into `sensor.latest_announcement` (plain-text content, author, poll vote counts, and safe attachment links) and the bundled announcements Lovelace card.
 - **Rich incident data**: Address, formatted location, GPS coordinates, distance from station, Google Maps link, assigned vehicles/tasks, radio channels, TTS audio URL, alert tone URL, and your response status.
 - **Personal availability management**: View current availability, schedule custom *From* / *To* exceptions, mark yourself available/unavailable.
 - **Confirm / decline attendance**: Respond directly from buttons, services, actionable notifications, or the active-alert Lovelace card.
@@ -27,7 +28,7 @@ Full **English** and **Dutch (Nederlands)** localization is built in across enti
 - **Device automation triggers**: Filter incident alert triggers directly by vehicle / task in the HA Automation UI.
 - **Dynamic SVG map markers**: Station / incident marker badges with station labels on Home Assistant's native `/map`.
 - **Diagnostics & Repair issues**: Redacted diagnostics download plus automatic, auto-clearing repair issues (with interactive fix flows) for WebSocket disconnects, API rate limits, repeated communication errors, and missing station GPS coordinates.
-- **5 bundled custom Lovelace cards** (auto-registered, zero manual resource setup required).
+- **6 bundled custom Lovelace cards** (auto-registered, zero manual resource setup required).
 - **4 bundled automation blueprints** (auto-installed and automatically localized to English or Dutch based on your HA language).
 
 ---
@@ -82,7 +83,9 @@ Each configured station creates a dedicated device with the following entities:
 | `binary_sensor` | **Active alert** | `on` while an incident alert is currently active |
 | `sensor` | **Availability** | Your current availability (`available` / `unavailable`) with schedule attributes |
 | `sensor` | **Latest incident** | Latest matching incident summary with full address, GPS, task, TTS, and response attributes |
-| `sensor` | **Station location** | Station name and GPS coordinates with custom SVG map marker |
+| `sensor` | **Station location** *(diagnostic)* | Station name and GPS coordinates with custom SVG map marker |
+| `sensor` | **Latest announcement** | Latest active station announcement with up to 10 recent announcements, poll vote counts, and attachment links |
+| `event` | **Incident alert** | Native Event entity recording incoming alerts (`prio1`, `prio2`, `prio3`, `incident_alert`) for Logbook history and triggers |
 | `sensor` | **Availability requirement** *(dynamic)* | One ENUM sensor per station requirement (`below_required`, `on_required`, `below_buffer`, `on_buffer`, `above_buffer`) with per-skill counts and available users |
 | `sensor` | **Requirement skill** *(dynamic)* | One ENUM sensor per skill inside each requirement for direct understaffing automation triggers |
 | `button` | **Mark available / Mark unavailable / Clear availability exception** | Quick personal availability updates using the *From* / *To* datetime entities |
@@ -113,7 +116,7 @@ Each configured station creates a dedicated device with the following entities:
 
 ## Custom Lovelace Cards
 
-All five cards are automatically registered when the integration loads and support visual card editors:
+All six cards are automatically registered when the integration loads and support visual card editors:
 
 | Card Type | Name | Purpose |
 | --- | --- | --- |
@@ -122,6 +125,7 @@ All five cards are automatically registered when the integration loads and suppo
 | `custom:brandweerrooster-map-card` | **Brandweerrooster Incident Map** | Standard Home Assistant map showing the fire station, incident marker, and fastest driving route (via OSRM). |
 | `custom:brandweerrooster-station-availability-card` | **Brandweerrooster Station Availability** | Mobile-friendly pill selector for station availability requirements showing per-skill staffing and available user names. |
 | `custom:brandweerrooster-incident-stats-card` | **Brandweerrooster Incidents per Task** | Departure-board split-flap counter showing incidents per task (vehicle) for a configured preset or custom date range. |
+| `custom:brandweerrooster-announcements-card` | **Brandweerrooster Announcements** | List of recent station announcements with expandable text, author avatar, system badge, poll results, and attachment links. |
 
 ---
 
@@ -147,7 +151,7 @@ Full guides and reference documentation are available in the [`docs/`](docs/) di
 | [Installation & Configuration](docs/configuration.md) | Marketplace/HACS/manual install, Brandweerrooster & FireServiceRota setup, options, re-auth, reconfigure, SSO |
 | [Entities & Attributes](docs/entities.md) | Every platform, dynamic requirement/skill sensor, attribute, state, calendar, and SVG map marker |
 | [Services, Events & Automations](docs/services-and-automations.md) | All 4 services (with response schemas), event payload, device trigger, and copy-paste automation examples |
-| [Custom Lovelace Cards](docs/lovelace-cards.md) | Options & YAML examples for all 5 bundled cards + combined station dashboard example |
+| [Custom Lovelace Cards](docs/lovelace-cards.md) | Options & YAML examples for all 6 bundled cards + combined station dashboard example |
 | [Automation Blueprints](docs/blueprints.md) | Detailed input reference for all 4 auto-localized EN/NL blueprints and import links |
 | [Troubleshooting, Diagnostics & Repairs](docs/troubleshooting.md) | Repair issues, redacted diagnostics, debug logging, FAQ, and TTS testing tip |
 | [Architecture & Developer Guide](docs/architecture.md) | Module map, data-flow diagram, API v2 endpoints, devcontainer, testing & Ruff checks |

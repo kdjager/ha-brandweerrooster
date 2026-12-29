@@ -15,6 +15,8 @@ const STATION_AVAILABILITY_EDITOR_TAG =
   "brandweerrooster-station-availability-card-editor";
 const INCIDENT_STATS_CARD_TAG = "brandweerrooster-incident-stats-card";
 const INCIDENT_STATS_EDITOR_TAG = "brandweerrooster-incident-stats-card-editor";
+const ANNOUNCEMENTS_CARD_TAG = "brandweerrooster-announcements-card";
+const ANNOUNCEMENTS_EDITOR_TAG = "brandweerrooster-announcements-card-editor";
 const OSRM_ROUTE_BASE = "https://router.project-osrm.org/route/v1/driving";
 
 const STRINGS = {
@@ -117,6 +119,20 @@ const STRINGS = {
     editorEndDate: "End date (custom)",
     editorShowZeroTasks: "Show tasks with 0 incidents",
     statsTotalLabel: "Total",
+    announcementsTitle: "Announcements",
+    announcementsEmpty: "No active announcements.",
+    announcementSystem: "System",
+    announcementUntitled: "Announcement",
+    announcementReadMore: "Read more",
+    announcementShowLess: "Show less",
+    announcementPollVotes: "votes",
+    announcementPollVoteSingular: "vote",
+    announcementAttachments: "Attachments",
+    editorMaxItems: "Maximum announcements",
+    editorShowContent: "Show message text",
+    editorShowPolls: "Show polls",
+    editorShowAttachments: "Show attachments",
+    editorShowSystem: "Show system announcements",
   },
   nl: {
     defaultTitle: "Brandweerrooster",
@@ -218,6 +234,20 @@ const STRINGS = {
     editorEndDate: "Einddatum (aangepast)",
     editorShowZeroTasks: "Taken met 0 meldingen tonen",
     statsTotalLabel: "Totaal",
+    announcementsTitle: "Mededelingen",
+    announcementsEmpty: "Geen actieve mededelingen.",
+    announcementSystem: "Systeem",
+    announcementUntitled: "Mededeling",
+    announcementReadMore: "Lees meer",
+    announcementShowLess: "Minder tonen",
+    announcementPollVotes: "stemmen",
+    announcementPollVoteSingular: "stem",
+    announcementAttachments: "Bijlagen",
+    editorMaxItems: "Maximaal aantal mededelingen",
+    editorShowContent: "Berichttekst tonen",
+    editorShowPolls: "Peilingen tonen",
+    editorShowAttachments: "Bijlagen tonen",
+    editorShowSystem: "Systeemmededelingen tonen",
   },
 };
 
@@ -347,6 +377,7 @@ function discoverStations(hass) {
         configEntryId: resolveConfigEntryId(device),
         availabilityEntityId: null,
         latestIncidentEntityId: null,
+        latestAnnouncementEntityId: null,
         activeAlertEntityId: null,
         stationLocationEntityId: null,
         requirementEntityIds: [],
@@ -370,6 +401,13 @@ function discoverStations(hass) {
         entityId.endsWith("_laatste_melding"))
     ) {
       station.latestIncidentEntityId = entityId;
+    } else if (
+      entityId.startsWith("sensor.") &&
+      (key === "latest_announcement" ||
+        entityId.endsWith("_latest_announcement") ||
+        entityId.endsWith("_laatste_mededeling"))
+    ) {
+      station.latestAnnouncementEntityId = entityId;
     } else if (
       entityId.startsWith("sensor.") &&
       (key === "station_location" ||
@@ -4733,6 +4771,608 @@ if (
     name: "Brandweerrooster Incidents per Task",
     description:
       "Count incidents per task (vehicle) over preset periods or a custom date range.",
+    preview: true,
+  });
+}
+
+function isSafeHttpUrl(rawUrl) {
+  if (typeof rawUrl !== "string") {
+    return false;
+  }
+  return rawUrl.startsWith("https://") || rawUrl.startsWith("http://");
+}
+
+class BrandweerroosterAnnouncementsCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._hass = null;
+    this._config = {};
+    this._expandedIds = new Set();
+    this._domReady = false;
+  }
+
+  static getConfigElement() {
+    return document.createElement(ANNOUNCEMENTS_EDITOR_TAG);
+  }
+
+  static getStubConfig(hass) {
+    const stations = discoverStations(hass);
+    return {
+      ...(stations.length > 0 ? { device_id: stations[0].deviceId } : {}),
+      max_items: 5,
+      show_content: true,
+      show_polls: true,
+      show_attachments: true,
+      show_system_announcements: true,
+    };
+  }
+
+  setConfig(config) {
+    this._config = {
+      max_items: 5,
+      show_content: true,
+      show_polls: true,
+      show_attachments: true,
+      show_system_announcements: true,
+      ...(config || {}),
+    };
+    if (this._domReady) {
+      this._render();
+    }
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._ensureDom();
+    this._render();
+  }
+
+  getCardSize() {
+    return 4;
+  }
+
+  _ensureDom() {
+    if (this._domReady) {
+      return;
+    }
+    this._domReady = true;
+
+    const style = document.createElement("style");
+    style.textContent = `
+      :host {
+        display: block;
+      }
+      ha-card {
+        padding: 16px;
+        background: var(--ha-card-background, var(--card-background-color, #fff));
+        color: var(--primary-text-color);
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      .title-group {
+        min-width: 0;
+      }
+      .title {
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 1.25;
+      }
+      .subtitle {
+        font-size: 12px;
+        color: var(--secondary-text-color);
+        margin-top: 2px;
+      }
+      .count-pill {
+        font-size: 12px;
+        font-weight: 600;
+        padding: 2px 10px;
+        border-radius: 999px;
+        background: var(--secondary-background-color);
+        color: var(--primary-text-color);
+        white-space: nowrap;
+      }
+      .list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .item {
+        border: 1px solid var(--divider-color, rgba(0, 0, 0, 0.12));
+        border-radius: 10px;
+        padding: 12px;
+        background: var(--card-background-color, var(--ha-card-background, #fff));
+      }
+      .item-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .item-subject {
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.3;
+        word-break: break-word;
+      }
+      .system-badge {
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.14);
+        color: var(--primary-color);
+        white-space: nowrap;
+      }
+      .meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 4px;
+        font-size: 12px;
+        color: var(--secondary-text-color);
+        flex-wrap: wrap;
+      }
+      .avatar {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        object-fit: cover;
+        flex-shrink: 0;
+      }
+      .content {
+        margin-top: 8px;
+        font-size: 13px;
+        line-height: 1.45;
+        white-space: pre-line;
+        word-break: break-word;
+        color: var(--primary-text-color);
+      }
+      .toggle-btn {
+        margin-top: 4px;
+        padding: 0;
+        border: none;
+        background: transparent;
+        color: var(--primary-color);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .poll {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid var(--divider-color, rgba(0, 0, 0, 0.08));
+      }
+      .poll-subject {
+        font-size: 12px;
+        font-weight: 600;
+        margin-bottom: 6px;
+      }
+      .poll-row {
+        margin-bottom: 5px;
+      }
+      .poll-label-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        gap: 8px;
+        margin-bottom: 2px;
+      }
+      .poll-bar-bg {
+        height: 6px;
+        border-radius: 999px;
+        background: var(--secondary-background-color);
+        overflow: hidden;
+      }
+      .poll-bar-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: var(--primary-color);
+      }
+      .attachments {
+        margin-top: 8px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .attachment-link {
+        font-size: 12px;
+        color: var(--primary-color);
+        text-decoration: none;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--secondary-background-color);
+      }
+      .attachment-link:hover {
+        text-decoration: underline;
+      }
+      .empty {
+        font-size: 13px;
+        color: var(--secondary-text-color);
+        padding: 8px 0 2px;
+      }
+    `;
+
+    const card = document.createElement("ha-card");
+    const header = document.createElement("div");
+    header.className = "header";
+
+    const titleGroup = document.createElement("div");
+    titleGroup.className = "title-group";
+    const titleEl = document.createElement("div");
+    titleEl.className = "title";
+    const subtitleEl = document.createElement("div");
+    subtitleEl.className = "subtitle";
+    titleGroup.appendChild(titleEl);
+    titleGroup.appendChild(subtitleEl);
+
+    const countPill = document.createElement("div");
+    countPill.className = "count-pill";
+
+    header.appendChild(titleGroup);
+    header.appendChild(countPill);
+
+    const body = document.createElement("div");
+    body.className = "list";
+
+    card.appendChild(header);
+    card.appendChild(body);
+    this.shadowRoot.appendChild(style);
+    this.shadowRoot.appendChild(card);
+
+    this._titleEl = titleEl;
+    this._subtitleEl = subtitleEl;
+    this._countPill = countPill;
+    this._bodyEl = body;
+  }
+
+  _buildAnnouncementItem(item, strings) {
+    const card = document.createElement("div");
+    card.className = "item";
+
+    const itemHeader = document.createElement("div");
+    itemHeader.className = "item-header";
+    const subjectEl = document.createElement("div");
+    subjectEl.className = "item-subject";
+    subjectEl.textContent = item.subject || strings.announcementUntitled;
+    itemHeader.appendChild(subjectEl);
+    if (item.system_announcement) {
+      const badge = document.createElement("span");
+      badge.className = "system-badge";
+      badge.textContent = strings.announcementSystem;
+      itemHeader.appendChild(badge);
+    }
+    card.appendChild(itemHeader);
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    if (isSafeHttpUrl(item.creator_photo_url)) {
+      const avatar = document.createElement("img");
+      avatar.className = "avatar";
+      avatar.src = item.creator_photo_url;
+      avatar.alt = item.creator_name || "";
+      meta.appendChild(avatar);
+    }
+    const metaParts = [];
+    if (item.creator_name) {
+      metaParts.push(item.creator_name);
+    }
+    const refTs = item.publish_from || item.created_at;
+    if (refTs) {
+      metaParts.push(formatShortTime(refTs, this._hass?.language));
+    }
+    if (metaParts.length > 0) {
+      const metaText = document.createElement("span");
+      metaText.textContent = metaParts.join(" · ");
+      meta.appendChild(metaText);
+      card.appendChild(meta);
+    }
+
+    if (this._config.show_content !== false && item.content) {
+      const fullText = String(item.content);
+      const isLong = fullText.length > 220;
+      const expanded = this._expandedIds.has(item.announcement_id);
+      const contentEl = document.createElement("div");
+      contentEl.className = "content";
+      contentEl.textContent =
+        isLong && !expanded ? `${fullText.slice(0, 220).trimEnd()}…` : fullText;
+      card.appendChild(contentEl);
+
+      if (isLong) {
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "toggle-btn";
+        toggleBtn.textContent = expanded
+          ? strings.announcementShowLess
+          : strings.announcementReadMore;
+        toggleBtn.addEventListener("click", () => {
+          if (this._expandedIds.has(item.announcement_id)) {
+            this._expandedIds.delete(item.announcement_id);
+          } else {
+            this._expandedIds.add(item.announcement_id);
+          }
+          this._render();
+        });
+        card.appendChild(toggleBtn);
+      }
+    }
+
+    if (
+      this._config.show_polls !== false &&
+      item.poll &&
+      Array.isArray(item.poll.answers) &&
+      item.poll.answers.length > 0
+    ) {
+      const pollWrap = document.createElement("div");
+      pollWrap.className = "poll";
+      if (item.poll.subject) {
+        const pollSubject = document.createElement("div");
+        pollSubject.className = "poll-subject";
+        pollSubject.textContent = item.poll.subject;
+        pollWrap.appendChild(pollSubject);
+      }
+      const totalVotes = Number(item.poll.total_votes) || 0;
+      for (const ans of item.poll.answers) {
+        const votes = Number(ans.votes) || 0;
+        const pct = totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0;
+        const row = document.createElement("div");
+        row.className = "poll-row";
+
+        const labelRow = document.createElement("div");
+        labelRow.className = "poll-label-row";
+        const labelEl = document.createElement("span");
+        labelEl.textContent = String(ans.answer || "");
+        const countEl = document.createElement("span");
+        const voteWord =
+          votes === 1
+            ? strings.announcementPollVoteSingular
+            : strings.announcementPollVotes;
+        countEl.textContent = `${votes} ${voteWord} (${pct}%)`;
+        labelRow.appendChild(labelEl);
+        labelRow.appendChild(countEl);
+
+        const barBg = document.createElement("div");
+        barBg.className = "poll-bar-bg";
+        const barFill = document.createElement("div");
+        barFill.className = "poll-bar-fill";
+        barFill.style.width = `${pct}%`;
+        barBg.appendChild(barFill);
+
+        row.appendChild(labelRow);
+        row.appendChild(barBg);
+        pollWrap.appendChild(row);
+      }
+      card.appendChild(pollWrap);
+    }
+
+    if (
+      this._config.show_attachments !== false &&
+      Array.isArray(item.attachments) &&
+      item.attachments.length > 0
+    ) {
+      const attWrap = document.createElement("div");
+      attWrap.className = "attachments";
+      for (const att of item.attachments) {
+        if (!att || !isSafeHttpUrl(att.url)) {
+          continue;
+        }
+        const link = document.createElement("a");
+        link.className = "attachment-link";
+        link.href = att.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = `📎 ${att.file_name || strings.announcementAttachments}`;
+        attWrap.appendChild(link);
+      }
+      if (attWrap.childElementCount > 0) {
+        card.appendChild(attWrap);
+      }
+    }
+
+    return card;
+  }
+
+  _render() {
+    if (!this._domReady || !this._hass) {
+      return;
+    }
+    const strings = getStrings(this._hass);
+    const station = resolveTargetStation(this._hass, this._config);
+    this._titleEl.textContent = this._config.title || strings.announcementsTitle;
+    this._bodyEl.replaceChildren();
+
+    if (!station || !station.latestAnnouncementEntityId) {
+      this._subtitleEl.textContent = "";
+      this._countPill.textContent = "0";
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = strings.noStation;
+      this._bodyEl.appendChild(empty);
+      return;
+    }
+
+    this._subtitleEl.textContent = station.name || "";
+    const stateObj = this._hass.states[station.latestAnnouncementEntityId];
+    const attrs = stateObj?.attributes || {};
+    let items = Array.isArray(attrs.announcements) ? attrs.announcements : [];
+    if (this._config.show_system_announcements === false) {
+      items = items.filter((item) => !item?.system_announcement);
+    }
+    const maxItems = Math.min(Math.max(Number(this._config.max_items) || 5, 1), 10);
+    this._countPill.textContent = String(items.length);
+
+    const visible = items.slice(0, maxItems);
+    if (visible.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = strings.announcementsEmpty;
+      this._bodyEl.appendChild(empty);
+      return;
+    }
+
+    for (const item of visible) {
+      this._bodyEl.appendChild(this._buildAnnouncementItem(item, strings));
+    }
+  }
+}
+
+class BrandweerroosterAnnouncementsCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._hass = null;
+    this._config = {};
+    this._domReady = false;
+  }
+
+  setConfig(config) {
+    this._config = { ...(config || {}) };
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+
+  _emitConfig(next) {
+    this._config = next;
+    this.dispatchEvent(
+      new CustomEvent("config-changed", {
+        detail: { config: next },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  _render() {
+    if (!this._hass) {
+      return;
+    }
+    const strings = getStrings(this._hass);
+    const stations = discoverStations(this._hass);
+
+    this.shadowRoot.replaceChildren();
+    const style = document.createElement("style");
+    style.textContent = `
+      .editor { display: flex; flex-direction: column; gap: 12px; padding: 8px 0; }
+      label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+      label.toggle { flex-direction: row; align-items: center; justify-content: space-between; }
+      input[type="text"], input[type="number"], select {
+        padding: 8px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--divider-color, #ccc);
+        background: var(--card-background-color, #fff);
+        color: var(--primary-text-color);
+        font-size: 14px;
+      }
+    `;
+    const wrap = document.createElement("div");
+    wrap.className = "editor";
+
+    const stationLabel = document.createElement("label");
+    stationLabel.textContent = strings.editorStation;
+    const stationSelect = document.createElement("select");
+    for (const st of stations) {
+      const opt = document.createElement("option");
+      opt.value = st.deviceId;
+      opt.textContent = st.name;
+      opt.selected = st.deviceId === this._config.device_id;
+      stationSelect.appendChild(opt);
+    }
+    stationSelect.addEventListener("change", () => {
+      this._emitConfig({ ...this._config, device_id: stationSelect.value });
+    });
+    stationLabel.appendChild(stationSelect);
+    wrap.appendChild(stationLabel);
+
+    const titleLabel = document.createElement("label");
+    titleLabel.textContent = strings.editorTitle;
+    const titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.value = this._config.title || "";
+    titleInput.placeholder = strings.announcementsTitle;
+    titleInput.addEventListener("input", () => {
+      const next = { ...this._config };
+      if (titleInput.value.trim()) {
+        next.title = titleInput.value;
+      } else {
+        delete next.title;
+      }
+      this._emitConfig(next);
+    });
+    titleLabel.appendChild(titleInput);
+    wrap.appendChild(titleLabel);
+
+    const maxLabel = document.createElement("label");
+    maxLabel.textContent = strings.editorMaxItems;
+    const maxInput = document.createElement("input");
+    maxInput.type = "number";
+    maxInput.min = "1";
+    maxInput.max = "10";
+    maxInput.value = String(this._config.max_items ?? 5);
+    maxInput.addEventListener("change", () => {
+      const parsed = Math.min(Math.max(Number(maxInput.value) || 5, 1), 10);
+      this._emitConfig({ ...this._config, max_items: parsed });
+    });
+    maxLabel.appendChild(maxInput);
+    wrap.appendChild(maxLabel);
+
+    const toggles = [
+      ["show_content", strings.editorShowContent, true],
+      ["show_polls", strings.editorShowPolls, true],
+      ["show_attachments", strings.editorShowAttachments, true],
+      ["show_system_announcements", strings.editorShowSystem, true],
+    ];
+    for (const [key, labelText, defVal] of toggles) {
+      const row = document.createElement("label");
+      row.className = "toggle";
+      const span = document.createElement("span");
+      span.textContent = labelText;
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = this._config[key] ?? defVal;
+      checkbox.addEventListener("change", () => {
+        this._emitConfig({ ...this._config, [key]: checkbox.checked });
+      });
+      row.appendChild(span);
+      row.appendChild(checkbox);
+      wrap.appendChild(row);
+    }
+
+    this.shadowRoot.appendChild(style);
+    this.shadowRoot.appendChild(wrap);
+  }
+}
+
+if (!customElements.get(ANNOUNCEMENTS_CARD_TAG)) {
+  customElements.define(
+    ANNOUNCEMENTS_CARD_TAG,
+    BrandweerroosterAnnouncementsCard
+  );
+}
+if (!customElements.get(ANNOUNCEMENTS_EDITOR_TAG)) {
+  customElements.define(
+    ANNOUNCEMENTS_EDITOR_TAG,
+    BrandweerroosterAnnouncementsCardEditor
+  );
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((card) => card.type === ANNOUNCEMENTS_CARD_TAG)) {
+  window.customCards.push({
+    type: ANNOUNCEMENTS_CARD_TAG,
+    name: "Brandweerrooster Announcements",
+    description:
+      "Display recent station announcements with author, text, polls, and attachments.",
     preview: true,
   });
 }

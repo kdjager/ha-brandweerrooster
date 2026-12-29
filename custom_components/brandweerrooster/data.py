@@ -179,6 +179,53 @@ class BrandweerroosterIncident:
 
 
 @dataclass(frozen=True, slots=True)
+class BrandweerroosterAnnouncementAttachment:
+    """Normalized attachment linked to an announcement."""
+
+    file_name: str
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
+class BrandweerroosterAnnouncementPollAnswer:
+    """Normalized poll answer with aggregate vote count (no voter PII)."""
+
+    answer_id: int | None
+    answer: str
+    votes: int
+
+
+@dataclass(frozen=True, slots=True)
+class BrandweerroosterAnnouncementPoll:
+    """Normalized poll embedded in an announcement."""
+
+    poll_id: int | None
+    subject: str | None
+    total_votes: int
+    answers: list[BrandweerroosterAnnouncementPollAnswer] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class BrandweerroosterAnnouncement:
+    """Normalized station announcement from GET /announcements."""
+
+    announcement_id: int
+    subject: str | None = None
+    content: str | None = None
+    creator_name: str | None = None
+    creator_photo_url: str | None = None
+    created_at: str | None = None
+    publish_from: str | None = None
+    publish_until: str | None = None
+    system_announcement: bool = False
+    group_ids: list[int] = field(default_factory=list)
+    attachments: list[BrandweerroosterAnnouncementAttachment] = field(
+        default_factory=list
+    )
+    poll: BrandweerroosterAnnouncementPoll | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class BrandweerroosterCoordinatorData:
     """Typed data snapshot managed by BrandweerroosterDataUpdateCoordinator."""
 
@@ -203,6 +250,7 @@ class BrandweerroosterCoordinatorData:
     )
     availability_requirements_synced: bool = False
     synced_requirement_schedule_ids: frozenset[int] = field(default_factory=frozenset)
+    announcements: list[BrandweerroosterAnnouncement] = field(default_factory=list)
 
 
 @dataclass

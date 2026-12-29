@@ -1,6 +1,6 @@
 # Custom Lovelace Cards
 
-All five custom Lovelace cards are bundled inside `custom_components/brandweerrooster/frontend/brandweerrooster-card.js` and **auto-registered** when the integration loads — no manual Lovelace resource configuration is needed.
+All six custom Lovelace cards are bundled inside `custom_components/brandweerrooster/frontend/brandweerrooster-card.js` and **auto-registered** when the integration loads — no manual Lovelace resource configuration is needed.
 
 Every card:
 - Appears in the Home Assistant card picker (**Add card**).
@@ -139,6 +139,32 @@ show_zero_tasks: true
 
 ---
 
+## 6. Brandweerrooster Announcements (`custom:brandweerrooster-announcements-card`)
+
+Displays recent active station announcements in native Home Assistant card styling, including author avatar, timestamp, optional *System* badge, expandable plain-text message body (*Read more / Show less*), poll results (with bars and aggregate vote counts), and safe HTTP(S) attachment links.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `device_id` | string | Auto (first station) | Station device ID. |
+| `title` | string | *Announcements* / *Mededelingen* | Optional custom card title. |
+| `max_items` | number | `5` | Maximum number of announcements to display (`1`–`10`). |
+| `show_content` | boolean | `true` | Show message text (long texts collapse after 220 characters). |
+| `show_polls` | boolean | `true` | Show embedded poll results and vote percentages. |
+| `show_attachments` | boolean | `true` | Show safe HTTP(S) attachment links. |
+| `show_system_announcements` | boolean | `true` | Include announcements flagged as `system_announcement`. |
+
+```yaml
+type: custom:brandweerrooster-announcements-card
+title: "Station News"
+max_items: 5
+show_content: true
+show_polls: true
+show_attachments: true
+show_system_announcements: true
+```
+
+---
+
 ## Combined Station Dashboard Example
 
 ```yaml
@@ -149,6 +175,8 @@ views:
       - type: custom:brandweerrooster-alert-card
         hide_when_inactive: true
       - type: custom:brandweerrooster-card
+      - type: custom:brandweerrooster-announcements-card
+        max_items: 5
       - type: custom:brandweerrooster-map-card
         height: 320
         show_route: true

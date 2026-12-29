@@ -13,13 +13,14 @@ flowchart LR
     Client --> Coord["coordinator.py\nBrandweerroosterDataUpdateCoordinator"]
     WSClient --> Coord
     SA["station_availability.py\n(requirements & skills)"] --> Coord
+    Ann["announcements.py\n(HTML strip, polls & filters)"] --> Coord
     Stats["incident_stats.py\n(date range & aggregation)"] --> Coord
-    Coord --> Platforms["Platforms\nbinary_sensor · sensor · button\ndatetime · calendar"]
+    Coord --> Platforms["Platforms\nbinary_sensor · sensor · button\ndatetime · calendar · event"]
     Coord --> Services["services.py\n4 HA services"]
     Coord --> Triggers["device_trigger.py\nincident_alert trigger"]
     Coord --> Repairs["repairs.py\nissue_registry + fix flows"]
     Coord --> Diag["diagnostics.py\nredacted JSON"]
-    Frontend["frontend.py +\nbrandweerrooster-card.js"] --> HA["Home Assistant UI\n(5 custom cards)"]
+    Frontend["frontend.py +\nbrandweerrooster-card.js"] --> HA["Home Assistant UI\n(6 custom cards)"]
     Markers["markers.py\nSVG HTTP view"] --> HA
     BP["blueprints.py\nEN/NL auto-sync"] --> HA
 ```
@@ -37,22 +38,26 @@ flowchart LR
 | `websocket.py` | ActionCable WebSocket client (`IncidentNotificationsChannel`) with exponential backoff, heartbeat, token refresh retry, and repair callbacks. |
 | `coordinator.py` | `DataUpdateCoordinator` managing polling, descendant group resolution, WS deduplication, incident enrichment, range/stats caching, and repair issue reporting. |
 | `station_availability.py` | Pure parsing and attribute serialization for `/skills`, `/availability_requirements`, schedules, and lazy `/memberships` + `/users` name cross-linking. |
+| `announcements.py` | Pure parsing, HTML-to-plain-text cleanup, URL validation, poll vote counting, and size-bounded serialization for `/announcements`. |
 | `incident_stats.py` | Pure date-range preset resolution, pagination cutoff checks, and incident-per-task aggregation. |
 | `config_flow.py` | UI config flow (host selection, login, multi-station picker), options flow (`alert_filter`, `scan_interval`), re-auth, and reconfigure flows. |
 | `entity.py` | Base entity with shared device metadata and dynamic service branding (`Brandweerrooster` vs. `FireServiceRota`). |
 | `binary_sensor.py` | `active_alert` binary sensor with timer-based auto-expiry and SVG alert marker. |
-| `sensor.py` | Static (`availability`, `latest_incident`, `station_location`) and dynamic (`availability_requirement_*`, `availability_requirement_*_skill_*`) sensors. |
+| `sensor.py` | Static (`availability`, `latest_incident`, diagnostic `station_location`, `latest_announcement`) and dynamic (`availability_requirement_*`, `availability_requirement_*_skill_*`) sensors with outage-safe stale cleanup. |
+| `event.py` | Native `EventEntity` (`incident_alert`) recording deduplicated alerts with `prio1`/`prio2`/`prio3`/`incident_alert` event types. |
 | `button.py` | Personal availability range buttons and active-alert response buttons. |
 | `datetime.py` | Restored `availability_from` / `availability_to` range pickers. |
 | `calendar.py` | `duties` and `availability_calendar` entities with interval merging and 60s cached range fetches. |
 | `services.py` / `services.yaml` | `set_availability`, `respond_to_incident`, `play_incident_tts`, `get_incident_stats`. |
 | `device_trigger.py` | `incident_alert` device trigger with dynamic vehicle/task selector. |
-| `frontend.py` + `frontend/brandweerrooster-card.js` | Static ES module serving and auto-registration of all 5 custom Lovelace cards & visual editors. |
+| `frontend.py` + `frontend/brandweerrooster-card.js` | Static ES module serving and auto-registration of all 6 custom Lovelace cards & visual editors. |
 | `markers.py` | Unauthenticated dynamic SVG map marker endpoint (`/api/brandweerrooster/marker/{kind}/{entry_id}.svg`). |
 | `blueprints.py` + `blueprints/` | Auto-installer and EN/NL live localizer for the 4 bundled automation blueprints. |
 | `repairs.py` | Entry-scoped `issue_registry` helpers and interactive `RepairsFlow` handlers. |
 | `diagnostics.py` | Privacy-safe `async_get_config_entry_diagnostics` with `async_redact_data`. |
-| `strings.json`, `translations/{en,nl}.json` | Full English and Dutch localization (enforced key parity via unit tests). |
+| `strings.json`, `translations/{en,nl}.json` | Full English and Dutch localization including translated `exceptions` (enforced key/placeholder parity via unit tests). |
+| `icons.json` | Declarative entity, state, and service icon definitions. |
+| `py.typed` | PEP 561 marker declaring full strict `mypy` type coverage. |
 
 ---
 
@@ -77,6 +82,7 @@ All data fetching, actions, and real-time updates rely strictly on endpoints exp
 | `GET` | `/skills` | Skill names, short codes, and icons |
 | `GET` | `/availability_requirements` | Station availability requirements |
 | `GET` | `/availability_requirements/{id}/schedule` | Active & upcoming requirement/skill staffing intervals |
+| `GET` | `/announcements` | Active station announcements, attachments, and poll results |
 | `WSS` | `/cable` | ActionCable `IncidentNotificationsChannel` |
 
 ---
@@ -91,10 +97,11 @@ hass -c config
 
 Home Assistant will be reachable at `http://localhost:8123`.
 
-### Running Tests
+### Running Tests & Type Checks
 
 ```bash
-pytest -v
+./scripts/test
+./scripts/typecheck
 ```
 
 ### Linting & Formatting

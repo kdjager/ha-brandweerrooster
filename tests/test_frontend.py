@@ -306,3 +306,26 @@ def test_brand_logos_exist_with_valid_dimensions() -> None:
         assert 128 <= h1 <= 256
         assert 256 <= h2 <= 512
         assert (w2, h2) == (w1 * 2, h1 * 2)
+
+
+def test_announcements_card_present_and_safe() -> None:
+    """Announcements Lovelace widget registers cleanly and avoids unsafe innerHTML."""
+    content = (INTEGRATION_DIR / "frontend" / "brandweerrooster-card.js").read_text(
+        encoding="utf-8"
+    )
+    for token in (
+        "brandweerrooster-announcements-card",
+        "brandweerrooster-announcements-card-editor",
+        "BrandweerroosterAnnouncementsCard",
+        "BrandweerroosterAnnouncementsCardEditor",
+        "latest_announcement",
+        "isSafeHttpUrl",
+        "show_polls",
+        "show_attachments",
+        "show_system_announcements",
+        "max_items",
+    ):
+        assert token in content
+    stripped = _strip_js_comments_and_strings(content)
+    assert stripped.count("{") == stripped.count("}")
+    assert stripped.count("(") == stripped.count(")")

@@ -24,6 +24,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .announcements import parse_announcements
 from .api import (
     BrandweerroosterApiClientAuthenticationError,
     BrandweerroosterApiClientCommunicationError,
@@ -1601,6 +1602,15 @@ class BrandweerroosterDataUpdateCoordinator(
             group_id,
         )
 
+    async def _async_fetch_announcements(self, group_id: int) -> list[dict[str, Any]]:
+        """Fetch station announcements, failing softly if unavailable."""
+        return await self._async_fetch_soft_list(
+            lambda: self.client.async_get_announcements(group_id=group_id),
+            "announcements",
+            "announcements",
+            group_id,
+        )
+
     async def _async_fetch_availability_requirements(
         self, group_id: int
     ) -> list[dict[str, Any]] | None:
@@ -1950,6 +1960,7 @@ class BrandweerroosterDataUpdateCoordinator(
                 raw_availability_codes,
                 raw_skills,
                 raw_requirements,
+                raw_announcements,
             ) = await asyncio.gather(
                 self.client.async_get_groups(),
                 self.client.async_get_membership_schedule(membership_id),
@@ -1959,6 +1970,7 @@ class BrandweerroosterDataUpdateCoordinator(
                 self._async_fetch_availability_codes(group_id),
                 self._async_fetch_skills(group_id),
                 self._async_fetch_availability_requirements(group_id),
+                self._async_fetch_announcements(group_id),
             )
         except BrandweerroosterApiClientAuthenticationError as exception:
             self._clear_connection_issues()
@@ -2098,4 +2110,9 @@ class BrandweerroosterDataUpdateCoordinator(
             availability_requirements=availability_requirements,
             availability_requirements_synced=availability_requirements_synced,
             synced_requirement_schedule_ids=synced_requirement_schedule_ids,
+            announcements=parse_announcements(
+                cast("list[dict[str, Any]]", raw_announcements),
+                now,
+                host=self.host,
+            ),
         )

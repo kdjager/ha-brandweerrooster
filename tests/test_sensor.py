@@ -126,11 +126,12 @@ async def test_sensors_setup_and_attributes(
             )
             if item.domain == "sensor"
         ]
-        assert len(entity_entries) == 3
+        assert len(entity_entries) == 4
         by_unique_id = {item.unique_id: item for item in entity_entries}
         avail_entry = by_unique_id[f"{entry.entry_id}_availability"]
         incident_entry = by_unique_id[f"{entry.entry_id}_latest_incident"]
         station_loc_entry = by_unique_id[f"{entry.entry_id}_station_location"]
+        assert f"{entry.entry_id}_latest_announcement" in by_unique_id
 
         device_entry = dr.async_get(hass).async_get_device_by_identifier(
             (DOMAIN, entry.entry_id),

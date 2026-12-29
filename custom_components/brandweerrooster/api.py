@@ -341,6 +341,23 @@ class BrandweerroosterApiClient:
         )
         return result
 
+    async def async_get_announcements(
+        self,
+        group_id: int | None = None,
+        *,
+        in_hierarchy: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Get accessible announcements, optionally scoped to a station."""
+        result: list[dict[str, Any]] = await self._api_wrapper(
+            method="GET",
+            endpoint=self._build_group_scoped_endpoint(
+                "/announcements",
+                group_id,
+                in_hierarchy=in_hierarchy,
+            ),
+        )
+        return result
+
     async def async_get_memberships(
         self,
         group_id: int | None = None,

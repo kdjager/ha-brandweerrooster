@@ -132,6 +132,7 @@ def _create_mock_client(*, with_coords: bool = True) -> MagicMock:
     client.async_get_standby_duty_functions = AsyncMock(return_value=[])
     client.async_get_availability_codes = AsyncMock(return_value=[])
     client.async_get_skills = AsyncMock(return_value=[])
+    client.async_get_announcements = AsyncMock(return_value=[])
     client.async_get_availability_requirements = AsyncMock(return_value=[])
     client.async_get_memberships = AsyncMock(return_value=[])
     client.async_get_users = AsyncMock(return_value=[])

@@ -60,6 +60,9 @@
       "station_location": {
         "default": "mdi:fire-station"
       },
+      "latest_announcement": {
+        "default": "mdi:bullhorn-outline"
+      },
       "availability_requirement": {
         "default": "mdi:shield-outline",
         "state": {

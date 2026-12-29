@@ -417,6 +417,7 @@ def _configure_integration_mocks(
     client.async_get_standby_duty_functions = AsyncMock(return_value=[])
     client.async_get_availability_codes = AsyncMock(return_value=[])
     client.async_get_skills = AsyncMock(return_value=SAMPLE_SKILLS)
+    client.async_get_announcements = AsyncMock(return_value=[])
     client.async_get_availability_requirements = AsyncMock(
         return_value=SAMPLE_REQUIREMENTS
     )

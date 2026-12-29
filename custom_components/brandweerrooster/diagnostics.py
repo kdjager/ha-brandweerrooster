@@ -133,6 +133,8 @@ def _build_data_summary(
         },
         "schedule_interval_count": len(data.schedule),
         "incident_count": len(data.incidents),
+        "announcement_count": len(data.announcements),
+        "has_latest_announcement": bool(data.announcements),
         "tasks": [
             {
                 "task_id": task.task_id,

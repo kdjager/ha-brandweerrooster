@@ -123,6 +123,9 @@
       "station_location": {
         "name": "Station location"
       },
+      "latest_announcement": {
+        "name": "Latest announcement"
+      },
       "availability_requirement": {
         "name": "{requirement_name}",
         "state": {

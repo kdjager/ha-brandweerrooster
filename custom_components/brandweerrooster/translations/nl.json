@@ -123,6 +123,9 @@
       "station_location": {
         "name": "Kazernelocatie"
       },
+      "latest_announcement": {
+        "name": "Laatste mededeling"
+      },
       "availability_requirement": {
         "name": "{requirement_name}",
         "state": {
