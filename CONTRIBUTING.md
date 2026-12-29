@@ -35,6 +35,7 @@ This repository uses [Ruff](https://docs.astral.sh/ruff/) with strict rules (`se
 ```bash
 python3 -m ruff format . --check
 python3 -m ruff check .
+./scripts/typecheck
 ```
 
 ## Testing

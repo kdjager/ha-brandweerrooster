@@ -248,13 +248,16 @@ async def test_set_availability_service_api_errors_and_no_switch(
                 schedule_warnings={"crew": ["Understaffed"]},
             )
         )
-        with pytest.raises(HomeAssistantError, match="Understaffed"):
+        with pytest.raises(HomeAssistantError) as err_val:
             await hass.services.async_call(
                 DOMAIN,
                 SERVICE_SET_AVAILABILITY,
                 {ATTR_AVAILABLE: "unavailable", ATTR_IGNORE_SCHEDULE_WARNINGS: False},
                 blocking=True,
             )
+        assert err_val.value.translation_domain == DOMAIN
+        assert err_val.value.translation_key == "api_validation_error_with_details"
+        assert "Understaffed" in err_val.value.translation_placeholders["details"]
 
         # Auth error triggers reauth and raises HomeAssistantError
         client.async_create_schedule_exception.side_effect = (
@@ -399,13 +402,15 @@ async def test_set_availability_service_multi_station_targeting(
         assert await async_setup_component(hass, DOMAIN, {})
         await hass.async_block_till_done()
 
-        with pytest.raises(ServiceValidationError, match="Multiple"):
+        with pytest.raises(ServiceValidationError) as err_multi:
             await hass.services.async_call(
                 DOMAIN,
                 SERVICE_SET_AVAILABILITY,
                 {ATTR_AVAILABLE: "unavailable"},
                 blocking=True,
             )
+        assert err_multi.value.translation_domain == DOMAIN
+        assert err_multi.value.translation_key == "multiple_entries_specify_id"
 
         await hass.services.async_call(
             DOMAIN,
@@ -491,21 +496,30 @@ def test_resolve_target_entry_and_owns_incident_edge_cases(
         _resolve_target_entry,
     )
 
-    with pytest.raises(ServiceValidationError, match="No loaded"):
+    with pytest.raises(ServiceValidationError) as err_none:
         _resolve_target_entry(hass, None)
+    assert err_none.value.translation_domain == DOMAIN
+    assert err_none.value.translation_key == "no_loaded_entries"
 
-    with pytest.raises(ServiceValidationError, match="not found"):
+    with pytest.raises(ServiceValidationError) as err_missing:
         _resolve_target_entry(hass, "missing-id")
+    assert err_missing.value.translation_key == "config_entry_not_found"
+    assert err_missing.value.translation_placeholders == {"entry_id": "missing-id"}
 
     other_entry = MockConfigEntry(domain="other_domain", data={})
     other_entry.add_to_hass(hass)
-    with pytest.raises(ServiceValidationError, match="not found"):
+    with pytest.raises(ServiceValidationError) as err_other:
         _resolve_target_entry(hass, other_entry.entry_id)
+    assert err_other.value.translation_key == "config_entry_not_found"
 
     unloaded = _create_mock_entry()
     unloaded.add_to_hass(hass)
-    with pytest.raises(ServiceValidationError, match="not loaded"):
+    with pytest.raises(ServiceValidationError) as err_unloaded:
         _resolve_target_entry(hass, unloaded.entry_id)
+    assert err_unloaded.value.translation_key == "config_entry_not_loaded"
+    assert err_unloaded.value.translation_placeholders == {
+        "station_name": unloaded.title
+    }
 
     fake_entry = MagicMock()
     fake_entry.runtime_data.coordinator.data = None

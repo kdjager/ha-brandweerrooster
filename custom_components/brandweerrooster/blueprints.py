@@ -83,7 +83,12 @@ def _translate_input_config(
     selector_cfg = new_cfg.get("selector")
     select_cfg = selector_cfg.get("select") if isinstance(selector_cfg, dict) else None
     options = select_cfg.get("options") if isinstance(select_cfg, dict) else None
-    if isinstance(option_translations, dict) and isinstance(options, list):
+    if (
+        isinstance(selector_cfg, dict)
+        and isinstance(select_cfg, dict)
+        and isinstance(option_translations, dict)
+        and isinstance(options, list)
+    ):
         new_options = [
             {**opt, "label": option_translations[opt["value"]]}
             if isinstance(opt, dict) and opt.get("value") in option_translations
@@ -165,7 +170,7 @@ def _sync_blueprints_dir(target_dir: Path, language: str = "en") -> int:
     return written
 
 
-def _reset_automation_blueprint_cache(hass: HomeAssistant) -> None:
+async def _async_reset_automation_blueprint_cache(hass: HomeAssistant) -> None:
     """Reset HA's automation blueprint cache so updated translations load right away."""
     if "automation" not in hass.config.components:
         return
@@ -173,7 +178,7 @@ def _reset_automation_blueprint_cache(hass: HomeAssistant) -> None:
         async_get_blueprints,
     )
 
-    async_get_blueprints(hass).async_reset_cache()
+    await async_get_blueprints(hass).async_reset_cache()
 
 
 async def async_install_blueprints(
@@ -218,7 +223,7 @@ async def async_install_blueprints(
     domain_data["blueprints_installed"] = True
     domain_data["blueprints_installed_language"] = lang
     if written:
-        _reset_automation_blueprint_cache(hass)
+        await _async_reset_automation_blueprint_cache(hass)
         LOGGER.debug(
             "Installed/updated %s Brandweerrooster automation blueprint(s) (%s) in %s",
             written,

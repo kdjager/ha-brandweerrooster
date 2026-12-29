@@ -1,7 +1,9 @@
 # Brandweerrooster / FireServiceRota for Home Assistant
 
+<!-- ha-marketplace:exclude-start -->
 [![HACS / Marketplace](https://img.shields.io/badge/HA%20Marketplace-Custom-41BDF5.svg)](https://github.com/hacs/integration)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+<!-- ha-marketplace:exclude-end -->
 
 > [!IMPORTANT]
 > **Unofficial integration / Disclaimer:** This is an independent community project and is **not** officially affiliated with, endorsed by, sponsored by, or maintained by **Brandweerrooster** or **FireServiceRota** (FireServiceRota B.V.). It exclusively uses data and functionality accessible through their **official public API** (REST API v2 and AnyCable WebSocket API) with your own account credentials.
@@ -30,6 +32,7 @@ Full **English** and **Dutch (Nederlands)** localization is built in across enti
 
 ---
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
 ### Via Home Assistant Marketplace / HACS (Recommended)
@@ -50,6 +53,7 @@ Starting with **Home Assistant 2026.11**, HACS is built directly into Home Assis
 2. Restart Home Assistant.
 
 ---
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 

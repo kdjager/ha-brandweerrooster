@@ -40,6 +40,8 @@ if TYPE_CHECKING:
         BrandweerroosterDutyFunction,
     )
 
+PARALLEL_UPDATES = 0
+
 _DUTY_INTERVAL_TYPES = frozenset({"standby_duty", "on_duty", "duty"})
 
 

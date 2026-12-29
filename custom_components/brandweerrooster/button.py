@@ -12,7 +12,7 @@ from homeassistant.components.button import ButtonEntity, ButtonEntityDescriptio
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
-from .const import RESPONSE_STATUS_ACKNOWLEDGED, RESPONSE_STATUS_REJECTED
+from .const import DOMAIN, RESPONSE_STATUS_ACKNOWLEDGED, RESPONSE_STATUS_REJECTED
 from .coordinator import get_incident_active_until, is_incident_active
 from .entity import BrandweerroosterEntity
 
@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 
     from .coordinator import BrandweerroosterDataUpdateCoordinator
     from .data import BrandweerroosterConfigEntry, BrandweerroosterCoordinatorData
+
+PARALLEL_UPDATES = 1
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -50,11 +52,10 @@ async def _press_availability_range(
     start_time = coordinator.availability_from
     end_time = coordinator.availability_to
     if start_time is None or end_time is None:
-        msg = (
-            "Set both 'Availability from' and 'Availability to' "
-            "before updating availability"
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="missing_availability_range",
         )
-        raise ServiceValidationError(msg)
 
     await coordinator.async_set_availability(
         available=available,
@@ -79,7 +80,6 @@ BUTTON_DESCRIPTIONS: tuple[BrandweerroosterButtonEntityDescription, ...] = (
     BrandweerroosterButtonEntityDescription(
         key="mark_available",
         translation_key="mark_available",
-        icon="mdi:calendar-check",
         press_fn=lambda coordinator: _press_availability_range(
             coordinator,
             available=True,
@@ -88,7 +88,6 @@ BUTTON_DESCRIPTIONS: tuple[BrandweerroosterButtonEntityDescription, ...] = (
     BrandweerroosterButtonEntityDescription(
         key="mark_unavailable",
         translation_key="mark_unavailable",
-        icon="mdi:calendar-remove",
         press_fn=lambda coordinator: _press_availability_range(
             coordinator,
             available=False,
@@ -97,7 +96,6 @@ BUTTON_DESCRIPTIONS: tuple[BrandweerroosterButtonEntityDescription, ...] = (
     BrandweerroosterButtonEntityDescription(
         key="clear_availability_exception",
         translation_key="clear_availability_exception",
-        icon="mdi:calendar-refresh",
         press_fn=lambda coordinator: _press_availability_range(
             coordinator,
             available=None,
@@ -106,7 +104,6 @@ BUTTON_DESCRIPTIONS: tuple[BrandweerroosterButtonEntityDescription, ...] = (
     BrandweerroosterButtonEntityDescription(
         key="confirm_incident_response",
         translation_key="confirm_incident_response",
-        icon="mdi:check-circle",
         press_fn=lambda coordinator: coordinator.async_respond_to_incident(
             status=RESPONSE_STATUS_ACKNOWLEDGED,
         ),
@@ -116,7 +113,6 @@ BUTTON_DESCRIPTIONS: tuple[BrandweerroosterButtonEntityDescription, ...] = (
     BrandweerroosterButtonEntityDescription(
         key="decline_incident_response",
         translation_key="decline_incident_response",
-        icon="mdi:close-circle",
         press_fn=lambda coordinator: coordinator.async_respond_to_incident(
             status=RESPONSE_STATUS_REJECTED,
         ),

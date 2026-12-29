@@ -99,8 +99,11 @@ class BrandweerroosterMediaSource(MediaSource):
 
         entry = self._get_loaded_entry(item.identifier)
         if entry is None:
-            msg = f"Unknown or unloaded Brandweerrooster station '{item.identifier}'"
-            raise BrowseError(msg)
+            raise BrowseError(
+                translation_domain=DOMAIN,
+                translation_key="media_station_unavailable",
+                translation_placeholders={"entry_id": item.identifier},
+            )
 
         children = [
             BrowseMediaSource(
@@ -138,24 +141,36 @@ class BrandweerroosterMediaSource(MediaSource):
         """Resolve a Brandweerrooster media source item into a playable audio URL."""
         parts = (item.identifier or "").split("/", 1)
         if len(parts) != _EXPECTED_IDENTIFIER_PARTS:
-            msg = f"Invalid Brandweerrooster media identifier '{item.identifier}'"
-            raise Unresolvable(msg)
+            raise Unresolvable(
+                translation_domain=DOMAIN,
+                translation_key="media_invalid_identifier",
+                translation_placeholders={"identifier": item.identifier or ""},
+            )
 
         entry_id, kind = parts
         if kind not in {MEDIA_ITEM_TTS, MEDIA_ITEM_ALERT_TONE}:
-            msg = f"Unknown Brandweerrooster media kind '{kind}'"
-            raise Unresolvable(msg)
+            raise Unresolvable(
+                translation_domain=DOMAIN,
+                translation_key="media_unknown_kind",
+                translation_placeholders={"kind": kind},
+            )
 
         entry = self._get_loaded_entry(entry_id)
         if entry is None:
-            msg = f"Unknown or unloaded Brandweerrooster station '{entry_id}'"
-            raise Unresolvable(msg)
+            raise Unresolvable(
+                translation_domain=DOMAIN,
+                translation_key="media_station_unavailable",
+                translation_placeholders={"entry_id": entry_id},
+            )
 
         data = entry.runtime_data.coordinator.data
         latest = data.latest_incident if data is not None else None
         if latest is None:
-            msg = f"No incident audio available for station '{entry.title}'"
-            raise Unresolvable(msg)
+            raise Unresolvable(
+                translation_domain=DOMAIN,
+                translation_key="media_no_incident_audio",
+                translation_placeholders={"station_name": entry.title},
+            )
 
         url = (
             latest.message_to_speech_url
@@ -163,7 +178,13 @@ class BrandweerroosterMediaSource(MediaSource):
             else latest.alert_tone_url
         )
         if url is None:
-            msg = f"No {kind} URL available for incident {latest.incident_id}"
-            raise Unresolvable(msg)
+            raise Unresolvable(
+                translation_domain=DOMAIN,
+                translation_key="media_no_url_for_incident",
+                translation_placeholders={
+                    "kind": kind,
+                    "incident_id": str(latest.incident_id),
+                },
+            )
 
         return PlayMedia(url=url, mime_type=infer_audio_mime_type(url))

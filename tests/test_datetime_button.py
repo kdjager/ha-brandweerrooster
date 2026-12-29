@@ -227,23 +227,27 @@ async def test_button_validation_for_invalid_or_missing_range(
             blocking=True,
         )
 
-        with pytest.raises(ServiceValidationError, match="End time must be after"):
+        with pytest.raises(ServiceValidationError) as err_range:
             await hass.services.async_call(
                 BUTTON_DOMAIN,
                 SERVICE_PRESS,
                 {ATTR_ENTITY_ID: btn_entities["mark_unavailable"]},
                 blocking=True,
             )
+        assert err_range.value.translation_domain == DOMAIN
+        assert err_range.value.translation_key == "end_time_before_start_time"
 
         # Missing range on coordinator
         entry.runtime_data.coordinator.availability_to = None
-        with pytest.raises(ServiceValidationError, match="Availability from"):
+        with pytest.raises(ServiceValidationError) as err_missing:
             await hass.services.async_call(
                 BUTTON_DOMAIN,
                 SERVICE_PRESS,
                 {ATTR_ENTITY_ID: btn_entities["mark_available"]},
                 blocking=True,
             )
+        assert err_missing.value.translation_domain == DOMAIN
+        assert err_missing.value.translation_key == "missing_availability_range"
 
         client.async_create_schedule_exception.assert_not_awaited()
 

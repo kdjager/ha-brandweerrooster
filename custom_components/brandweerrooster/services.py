@@ -193,11 +193,17 @@ def _resolve_target_entry(
     if entry_id is not None:
         entry = hass.config_entries.async_get_entry(entry_id)
         if entry is None or entry.domain != DOMAIN:
-            msg = f"Brandweerrooster config entry '{entry_id}' was not found"
-            raise ServiceValidationError(msg)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="config_entry_not_found",
+                translation_placeholders={"entry_id": entry_id},
+            )
         if entry.state is not ConfigEntryState.LOADED:
-            msg = f"Brandweerrooster station '{entry.title}' is not loaded"
-            raise ServiceValidationError(msg)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="config_entry_not_loaded",
+                translation_placeholders={"station_name": entry.title},
+            )
         return entry
 
     loaded_entries: list[BrandweerroosterConfigEntry] = [
@@ -206,13 +212,15 @@ def _resolve_target_entry(
         if entry.state is ConfigEntryState.LOADED
     ]
     if not loaded_entries:
-        msg = "No loaded Brandweerrooster station is configured"
-        raise ServiceValidationError(msg)
-    if len(loaded_entries) > 1:
-        msg = (
-            "Multiple Brandweerrooster stations are configured; specify config_entry_id"
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_loaded_entries",
         )
-        raise ServiceValidationError(msg)
+    if len(loaded_entries) > 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="multiple_entries_specify_id",
+        )
     return loaded_entries[0]
 
 
@@ -274,7 +282,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SERVICE_SET_AVAILABILITY,
             _handle_set_availability,
-            schema=SERVICE_SET_AVAILABILITY_SCHEMA,
+            schema=SERVICE_SET_AVAILABILITY_SCHEMA,  # type: ignore[arg-type]
         )
 
     if not hass.services.has_service(DOMAIN, SERVICE_RESPOND_TO_INCIDENT):
@@ -296,7 +304,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SERVICE_RESPOND_TO_INCIDENT,
             _handle_respond_to_incident,
-            schema=SERVICE_RESPOND_TO_INCIDENT_SCHEMA,
+            schema=SERVICE_RESPOND_TO_INCIDENT_SCHEMA,  # type: ignore[arg-type]
         )
 
     if not hass.services.has_service(DOMAIN, SERVICE_PLAY_INCIDENT_TTS):
@@ -327,7 +335,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SERVICE_PLAY_INCIDENT_TTS,
             _handle_play_incident_tts,
-            schema=SERVICE_PLAY_INCIDENT_TTS_SCHEMA,
+            schema=SERVICE_PLAY_INCIDENT_TTS_SCHEMA,  # type: ignore[arg-type]
         )
 
     if not hass.services.has_service(DOMAIN, SERVICE_GET_INCIDENT_STATS):
@@ -347,6 +355,6 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             SERVICE_GET_INCIDENT_STATS,
             _handle_get_incident_stats,
-            schema=SERVICE_GET_INCIDENT_STATS_SCHEMA,
+            schema=SERVICE_GET_INCIDENT_STATS_SCHEMA,  # type: ignore[arg-type]
             supports_response=SupportsResponse.ONLY,
         )

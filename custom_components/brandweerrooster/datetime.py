@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     from .coordinator import BrandweerroosterDataUpdateCoordinator
     from .data import BrandweerroosterConfigEntry
 
+PARALLEL_UPDATES = 1
+
 
 @dataclass(frozen=True, kw_only=True)
 class BrandweerroosterDateTimeEntityDescription(DateTimeEntityDescription):
@@ -50,7 +52,6 @@ DATETIME_DESCRIPTIONS: tuple[BrandweerroosterDateTimeEntityDescription, ...] = (
     BrandweerroosterDateTimeEntityDescription(
         key="availability_from",
         translation_key="availability_from",
-        icon="mdi:calendar-start",
         value_fn=lambda coordinator: coordinator.availability_from,
         set_value_fn=lambda coordinator, value: coordinator.set_availability_from(
             value
@@ -60,7 +61,6 @@ DATETIME_DESCRIPTIONS: tuple[BrandweerroosterDateTimeEntityDescription, ...] = (
     BrandweerroosterDateTimeEntityDescription(
         key="availability_to",
         translation_key="availability_to",
-        icon="mdi:calendar-end",
         value_fn=lambda coordinator: coordinator.availability_to,
         set_value_fn=lambda coordinator, value: coordinator.set_availability_to(value),
         default_value_fn=_default_to,

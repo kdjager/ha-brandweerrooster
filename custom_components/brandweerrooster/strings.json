@@ -143,6 +143,21 @@
           "above_buffer": "Above buffer"
         }
       }
+    },
+    "event": {
+      "incident_alert": {
+        "name": "Incident alert",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "prio1": "Priority 1",
+              "prio2": "Priority 2",
+              "prio3": "Priority 3",
+              "incident_alert": "Incident alert"
+            }
+          }
+        }
+      }
     }
   },
   "selector": {
@@ -331,6 +346,89 @@
     "station_missing_coordinates": {
       "title": "Station GPS coordinates missing for {station_name}",
       "description": "{service_name} did not return GPS coordinates for {station_name}. The station marker, incident distance, and driving route cannot be shown on maps until coordinates are configured for this station in {service_name}. This issue clears automatically once coordinates become available."
+    }
+  },
+  "exceptions": {
+    "missing_availability_range": {
+      "message": "Set both 'Availability from' and 'Availability to' before updating availability."
+    },
+    "end_time_and_duration_exclusive": {
+      "message": "Specify either end_time or duration, not both."
+    },
+    "end_time_before_start_time": {
+      "message": "End time must be after start time."
+    },
+    "no_active_incident": {
+      "message": "No active incident is available to respond to."
+    },
+    "no_tts_url_latest_incident": {
+      "message": "No text-to-speech URL is available for the latest incident."
+    },
+    "no_tts_url_for_incident": {
+      "message": "No text-to-speech URL is available for incident {incident_id}."
+    },
+    "authentication_failed": {
+      "message": "Authentication failed: {error}"
+    },
+    "api_validation_error": {
+      "message": "Validation failed: {error}"
+    },
+    "api_validation_error_with_details": {
+      "message": "Validation failed: {error} ({details})"
+    },
+    "availability_update_failed": {
+      "message": "Failed to update availability: {error}"
+    },
+    "schedule_fetch_failed": {
+      "message": "Failed to fetch schedule: {error}"
+    },
+    "incident_response_failed": {
+      "message": "Failed to send incident response: {error}"
+    },
+    "incident_tts_fetch_failed": {
+      "message": "Failed to fetch incident text-to-speech audio: {error}"
+    },
+    "incident_stats_fetch_failed": {
+      "message": "Failed to fetch incident statistics: {error}"
+    },
+    "api_rate_limited": {
+      "message": "API rate limit reached. Retrying in {retry_after} seconds."
+    },
+    "api_update_failed": {
+      "message": "Failed to fetch data from the API: {error}"
+    },
+    "unsupported_incident_stats_preset": {
+      "message": "Unsupported incident statistics preset: {preset}."
+    },
+    "config_entry_not_found": {
+      "message": "Station configuration '{entry_id}' was not found."
+    },
+    "config_entry_not_loaded": {
+      "message": "Station '{station_name}' is not loaded."
+    },
+    "no_loaded_entries": {
+      "message": "No loaded station is configured."
+    },
+    "multiple_entries_specify_id": {
+      "message": "Multiple stations are configured; please specify config_entry_id."
+    },
+    "device_not_found": {
+      "message": "Station device '{device_id}' was not found."
+    },
+    "media_invalid_identifier": {
+      "message": "Invalid media identifier '{identifier}'."
+    },
+    "media_unknown_kind": {
+      "message": "Unknown media type '{kind}'."
+    },
+    "media_station_unavailable": {
+      "message": "Unknown or unloaded station '{entry_id}'."
+    },
+    "media_no_incident_audio": {
+      "message": "No incident audio is available for station '{station_name}'."
+    },
+    "media_no_url_for_incident": {
+      "message": "No {kind} audio URL is available for incident {incident_id}."
     }
   }
 }

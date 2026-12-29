@@ -409,20 +409,24 @@ async def test_media_source_resolve_errors(hass: HomeAssistant) -> None:
 
     source = BrandweerroosterMediaSource(hass)
 
-    with pytest.raises(Unresolvable, match="Invalid"):
+    with pytest.raises(Unresolvable) as err_invalid:
         await source.async_resolve_media(
             MediaSourceItem(hass, DOMAIN, "no-slash", None)
         )
+    assert err_invalid.value.translation_domain == DOMAIN
+    assert err_invalid.value.translation_key == "media_invalid_identifier"
 
-    with pytest.raises(Unresolvable, match="Unknown"):
+    with pytest.raises(Unresolvable) as err_unknown:
         await source.async_resolve_media(
             MediaSourceItem(hass, DOMAIN, "entry1/unknown_kind", None)
         )
+    assert err_unknown.value.translation_key == "media_unknown_kind"
 
-    with pytest.raises(Unresolvable, match="unloaded"):
+    with pytest.raises(Unresolvable) as err_unloaded:
         await source.async_resolve_media(
             MediaSourceItem(hass, DOMAIN, f"missing/{MEDIA_ITEM_TTS}", None)
         )
+    assert err_unloaded.value.translation_key == "media_station_unavailable"
 
     entry = _create_mock_entry()
     entry.add_to_hass(hass)
@@ -454,20 +458,23 @@ async def test_media_source_resolve_errors(hass: HomeAssistant) -> None:
                 alert_tone_url=None,
             ),
         )
-        with pytest.raises(Unresolvable, match="No tts URL"):
+        with pytest.raises(Unresolvable) as err_no_url:
             await source.async_resolve_media(
                 MediaSourceItem(
                     hass, DOMAIN, f"{entry.entry_id}/{MEDIA_ITEM_TTS}", None
                 )
             )
+        assert err_no_url.value.translation_key == "media_no_url_for_incident"
+        assert err_no_url.value.translation_placeholders["kind"] == MEDIA_ITEM_TTS
 
         # No latest incident at all -> Unresolvable
         coord.data = replace(coord.data, latest_incident=None)
-        with pytest.raises(Unresolvable, match="No incident audio"):
+        with pytest.raises(Unresolvable) as err_no_audio:
             await source.async_resolve_media(
                 MediaSourceItem(
                     hass, DOMAIN, f"{entry.entry_id}/{MEDIA_ITEM_ALERT_TONE}", None
                 )
             )
+        assert err_no_audio.value.translation_key == "media_no_incident_audio"
 
         assert await hass.config_entries.async_unload(entry.entry_id)

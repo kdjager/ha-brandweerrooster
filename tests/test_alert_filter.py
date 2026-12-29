@@ -538,6 +538,7 @@ async def test_ws_alerted_only_ignores_unalerted_and_allows_escalation(
             )
             is True
         )
+        await hass.async_block_till_done()
         assert len(events) == 2
 
         assert await hass.config_entries.async_unload(entry.entry_id)

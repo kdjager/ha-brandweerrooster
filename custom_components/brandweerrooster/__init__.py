@@ -57,6 +57,7 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.CALENDAR,
     Platform.DATETIME,
+    Platform.EVENT,
     Platform.SENSOR,
 ]
 

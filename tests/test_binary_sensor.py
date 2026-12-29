@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ICON,
     CONF_PASSWORD,
     CONF_USERNAME,
     STATE_OFF,
@@ -186,7 +185,6 @@ async def test_active_alert_ws_lifecycle_and_auto_expiry(
         initial_state = hass.states.get(entity_id)
         assert initial_state is not None
         assert initial_state.state == STATE_OFF
-        assert initial_state.attributes[ATTR_ICON] == "mdi:alarm-light-outline"
         assert "incident_id" not in initial_state.attributes
 
         # Push active WS alert (can_respond_until = 12:15 +02:00 = 10:15 UTC)
@@ -198,7 +196,6 @@ async def test_active_alert_ws_lifecycle_and_auto_expiry(
         active_state = hass.states.get(entity_id)
         assert active_state is not None
         assert active_state.state == STATE_ON
-        assert active_state.attributes[ATTR_ICON] == "mdi:alarm-light"
         assert active_state.attributes["incident_id"] == 9002
         assert active_state.attributes["prio"] == "prio1"
         assert active_state.attributes["body"] == SAMPLE_NEW_WS_INCIDENT["body"]
@@ -219,7 +216,6 @@ async def test_active_alert_ws_lifecycle_and_auto_expiry(
         expired_state = hass.states.get(entity_id)
         assert expired_state is not None
         assert expired_state.state == STATE_OFF
-        assert expired_state.attributes[ATTR_ICON] == "mdi:alarm-light-outline"
         assert "incident_id" not in expired_state.attributes
 
         assert await hass.config_entries.async_unload(entry.entry_id)
@@ -310,4 +306,4 @@ def test_binary_sensor_none_data_and_default_icon() -> None:
     assert sensor._get_refresh_expiry() is None
     assert sensor.is_on is None
     assert sensor.extra_state_attributes is None
-    assert sensor.icon == BINARY_SENSOR_DESCRIPTIONS[0].icon
+    assert sensor.translation_key == "active_alert"

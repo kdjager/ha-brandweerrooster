@@ -796,3 +796,149 @@ def test_station_availability_parser_edge_cases() -> None:
     )
     assert merged is not None
     assert merged.name == "Override"
+
+
+def test_parse_dynamic_sensor_unique_id() -> None:
+    """_parse_dynamic_sensor_unique_id parses requirement/skill IDs and rejects junk."""
+    from custom_components.brandweerrooster.sensor import (  # noqa: PLC0415
+        _parse_dynamic_sensor_unique_id,
+    )
+
+    prefix = "entry1_availability_requirement_"
+    assert _parse_dynamic_sensor_unique_id(f"{prefix}501", prefix) == (501, None)
+    assert _parse_dynamic_sensor_unique_id(f"{prefix}501_skill_201", prefix) == (
+        501,
+        201,
+    )
+    assert _parse_dynamic_sensor_unique_id("entry1_latest_incident", prefix) is None
+    assert _parse_dynamic_sensor_unique_id(f"{prefix}abc", prefix) is None
+    assert _parse_dynamic_sensor_unique_id(f"{prefix}501_skill_bad", prefix) is None
+
+
+async def test_stale_dynamic_sensors_cleanup_and_outage_safety(
+    hass: HomeAssistant,
+) -> None:
+    """Removed requirements/skills are cleaned up, while API errors keep entities."""
+    from custom_components.brandweerrooster.api import (  # noqa: PLC0415
+        BrandweerroosterApiClientCommunicationError,
+    )
+
+    entry = _create_mock_entry()
+    entry.add_to_hass(hass)
+    ent_reg = er.async_get(hass)
+    orphan_uid = f"{entry.entry_id}_availability_requirement_999"
+    ent_reg.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        orphan_uid,
+        config_entry=entry,
+    )
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, orphan_uid) is not None
+
+    with (
+        patch(
+            "custom_components.brandweerrooster.BrandweerroosterApiClient",
+            autospec=True,
+        ) as mock_client_cls,
+        patch(
+            "custom_components.brandweerrooster.BrandweerroosterIncidentWebsocket",
+            autospec=True,
+        ) as mock_ws_cls,
+        patch(
+            "custom_components.brandweerrooster.coordinator.dt_util.utcnow",
+            return_value=FROZEN_NOW,
+        ),
+    ):
+        client = _configure_integration_mocks(mock_client_cls, mock_ws_cls)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        req_uid = f"{entry.entry_id}_availability_requirement_501"
+        bv_uid = f"{entry.entry_id}_availability_requirement_501_skill_201"
+        ch_uid = f"{entry.entry_id}_availability_requirement_501_skill_202"
+
+        # Pre-existing orphan sensor was cleaned up on setup.
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, orphan_uid) is None
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, req_uid) is not None
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, bv_uid) is not None
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, ch_uid) is not None
+
+        # Transient /availability_requirements failure preserves all entities.
+        client.async_get_availability_requirements.side_effect = (
+            BrandweerroosterApiClientCommunicationError("temporary error")
+        )
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, req_uid) is not None
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, bv_uid) is not None
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, ch_uid) is not None
+        client.async_get_availability_requirements.side_effect = None
+
+        # Transient schedule failure preserves existing skill entities.
+        client.async_get_availability_requirement_schedule.side_effect = (
+            BrandweerroosterApiClientCommunicationError("schedule error")
+        )
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, bv_uid) is not None
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, ch_uid) is not None
+        client.async_get_availability_requirement_schedule.side_effect = None
+
+        # Removing skill 202 from schedule removes only skill 202 sensor.
+        reduced_schedule = {
+            **SAMPLE_SCHEDULE_501,
+            "intervals": [
+                {
+                    **SAMPLE_SCHEDULE_501["intervals"][0],
+                    "skill_statuses": [
+                        SAMPLE_SCHEDULE_501["intervals"][0]["skill_statuses"][0]
+                    ],
+                }
+            ],
+        }
+        client.async_get_availability_requirement_schedule.return_value = (
+            reduced_schedule
+        )
+        await entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, req_uid) is not None
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, bv_uid) is not None
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, ch_uid) is None
+
+        # Removing requirement 501 removes both requirement and remaining skill sensor.
+        await _verify_requirement_removal_and_readd(
+            hass, entry, client, ent_reg, req_uid, bv_uid, ch_uid
+        )
+
+
+async def _verify_requirement_removal_and_readd(  # noqa: PLR0913
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    client: MagicMock,
+    ent_reg: er.EntityRegistry,
+    req_uid: str,
+    bv_uid: str,
+    ch_uid: str,
+) -> None:
+    """Verify full requirement removal cleans up entities and re-adding restores."""
+    client.async_get_availability_requirements.return_value = []
+    await entry.runtime_data.coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, req_uid) is None
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, bv_uid) is None
+    # Static sensors remain intact.
+    assert (
+        ent_reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_availability")
+        is not None
+    )
+
+    # Re-adding requirement 501 restores its sensors cleanly.
+    client.async_get_availability_requirements.return_value = [SAMPLE_REQUIREMENTS[0]]
+    client.async_get_availability_requirement_schedule.return_value = (
+        SAMPLE_SCHEDULE_501
+    )
+    await entry.runtime_data.coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, req_uid) is not None
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, bv_uid) is not None
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, ch_uid) is not None

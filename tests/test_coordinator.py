@@ -643,32 +643,43 @@ async def test_coordinator_method_error_and_fallback_paths(
     )
     await coordinator.async_refresh()
 
-    with pytest.raises(HomeAssistantError, match="Failed while testing"):
+    with pytest.raises(HomeAssistantError) as err_action:
         coordinator._raise_action_error(
             BrandweerroosterApiClientCommunicationError("boom"),
-            "testing",
+            "availability_update_failed",
         )
+    assert err_action.value.translation_domain == DOMAIN
+    assert err_action.value.translation_key == "availability_update_failed"
+    assert err_action.value.translation_placeholders == {"error": "boom"}
 
-    with pytest.raises(ServiceValidationError, match="No active incident"):
+    with pytest.raises(ServiceValidationError) as err_resp:
         await coordinator.async_respond_to_incident(status="acknowledged")
+    assert err_resp.value.translation_domain == DOMAIN
+    assert err_resp.value.translation_key == "no_active_incident"
 
-    with pytest.raises(ServiceValidationError, match="No text-to-speech URL"):
+    with pytest.raises(ServiceValidationError) as err_tts_missing:
         await coordinator.async_get_incident_tts_url()
+    assert err_tts_missing.value.translation_domain == DOMAIN
+    assert err_tts_missing.value.translation_key == "no_tts_url_latest_incident"
 
     client.async_get_membership_schedule.side_effect = (
         BrandweerroosterApiClientCommunicationError("schedule down")
     )
-    with pytest.raises(HomeAssistantError, match="fetching schedule"):
+    with pytest.raises(HomeAssistantError) as err_sched:
         await coordinator.async_get_schedule_for_range(
             datetime(2026, 7, 2, tzinfo=UTC),
             datetime(2026, 7, 1, tzinfo=UTC),
         )
+    assert err_sched.value.translation_domain == DOMAIN
+    assert err_sched.value.translation_key == "schedule_fetch_failed"
 
     client.async_get_incident.side_effect = BrandweerroosterApiClientCommunicationError(
         "tts down"
     )
-    with pytest.raises(HomeAssistantError, match="fetching incident TTS audio"):
+    with pytest.raises(HomeAssistantError) as err_tts:
         await coordinator.async_get_incident_tts_url(incident_id=9999)
+    assert err_tts.value.translation_domain == DOMAIN
+    assert err_tts.value.translation_key == "incident_tts_fetch_failed"
 
     client.async_get_memberships.side_effect = (
         BrandweerroosterApiClientCommunicationError("memberships down")

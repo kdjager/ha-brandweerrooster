@@ -26,6 +26,8 @@ from .const import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
     from homeassistant.helpers.typing import ConfigType
 
@@ -107,7 +109,7 @@ def _parse_task_filters(
 
 
 def _event_matches_tasks(
-    event_data: dict[str, Any],
+    event_data: Mapping[str, Any],
     target_ids: frozenset[int],
     target_names: frozenset[str],
 ) -> bool:
@@ -202,8 +204,11 @@ async def async_attach_trigger(
     device_id = config[CONF_DEVICE_ID]
     entry_id = _resolve_entry_id_for_device(hass, device_id)
     if entry_id is None:
-        msg = f"Brandweerrooster device '{device_id}' was not found"
-        raise InvalidDeviceAutomationConfig(msg)
+        raise InvalidDeviceAutomationConfig(
+            translation_domain=DOMAIN,
+            translation_key="device_not_found",
+            translation_placeholders={"device_id": device_id},
+        )
 
     target_ids, target_names = _parse_task_filters(config.get(CONF_TASK_IDS))
     job = HassJob(action, f"Brandweerrooster device trigger {trigger_info}")

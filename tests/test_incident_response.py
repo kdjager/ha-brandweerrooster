@@ -346,13 +346,18 @@ async def test_respond_to_incident_service_multi_station_and_errors(
         client.async_respond_to_incident.side_effect = (
             BrandweerroosterApiClientValidationError("Response window closed")
         )
-        with pytest.raises(HomeAssistantError, match="Response window closed"):
+        with pytest.raises(HomeAssistantError) as err_val:
             await hass.services.async_call(
                 DOMAIN,
                 SERVICE_RESPOND_TO_INCIDENT,
                 {ATTR_STATUS: RESPONSE_STATUS_ACKNOWLEDGED, ATTR_INCIDENT_ID: 9055},
                 blocking=True,
             )
+        assert err_val.value.translation_domain == DOMAIN
+        assert err_val.value.translation_key == "api_validation_error"
+        assert err_val.value.translation_placeholders == {
+            "error": "Response window closed"
+        }
 
         # Auth error -> triggers reauth and raises HomeAssistantError
         client.async_respond_to_incident.side_effect = (

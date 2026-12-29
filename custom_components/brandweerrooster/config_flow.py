@@ -134,22 +134,23 @@ def _build_station_options(
         except KeyError, TypeError, ValueError:
             continue
 
-        group = groups_by_id.get(group_id)
-        is_team = bool(group and group.get("type") == "team")
+        member_group = groups_by_id.get(group_id)
+        is_team = bool(member_group and member_group.get("type") == "team")
+        station_group: dict[str, Any] | None
 
-        if is_team and group is not None:
-            parent_id_raw = group.get("parent_group_id")
+        if is_team and member_group is not None:
+            parent_id_raw = member_group.get("parent_group_id")
             try:
                 station_id = (
                     int(parent_id_raw) if parent_id_raw is not None else group_id
                 )
             except TypeError, ValueError:
                 station_id = group_id
-            station_group = groups_by_id.get(station_id, group)
+            station_group = groups_by_id.get(station_id, member_group)
             is_direct_station = False
         else:
             station_id = group_id
-            station_group = group
+            station_group = member_group
             is_direct_station = True
 
         existing = stations_by_id.get(station_id)
@@ -313,7 +314,7 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="user",
-            data_schema=_credentials_schema(
+            data_schema=_credentials_schema(  # type: ignore[arg-type]
                 default_username,
                 default_host=default_host,
             ),
@@ -332,7 +333,7 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="select_membership",
-            data_schema=_station_schema(self._stations),
+            data_schema=_station_schema(self._stations),  # type: ignore[arg-type]
         )
 
     async def async_step_reauth(
@@ -390,7 +391,7 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reauth_confirm",
             description_placeholders={"station_name": station_name},
-            data_schema=_credentials_schema(
+            data_schema=_credentials_schema(  # type: ignore[arg-type]
                 default_username,
                 default_host=entry_host,
                 include_host=False,
@@ -438,7 +439,7 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=_credentials_schema(
+            data_schema=_credentials_schema(  # type: ignore[arg-type]
                 default_username,
                 default_host=default_host,
                 include_host=True,
@@ -464,7 +465,7 @@ class BrandweerroosterFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         current_group_id = str(reconfigure_entry.data.get(CONF_GROUP_ID, ""))
         return self.async_show_form(
             step_id="reconfigure_membership",
-            data_schema=_station_schema(
+            data_schema=_station_schema(  # type: ignore[arg-type]
                 self._stations,
                 default_group_id=current_group_id,
             ),
@@ -654,5 +655,5 @@ class BrandweerroosterOptionsFlowHandler(config_entries.OptionsFlowWithReload):
         )
         return self.async_show_form(
             step_id="init",
-            data_schema=schema,
+            data_schema=schema,  # type: ignore[arg-type]
         )

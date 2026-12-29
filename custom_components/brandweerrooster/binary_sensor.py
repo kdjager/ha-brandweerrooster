@@ -36,6 +36,8 @@ if TYPE_CHECKING:
     from .coordinator import BrandweerroosterDataUpdateCoordinator
     from .data import BrandweerroosterConfigEntry, BrandweerroosterCoordinatorData
 
+PARALLEL_UPDATES = 0
+
 
 @dataclass(frozen=True, kw_only=True)
 class BrandweerroosterBinarySensorEntityDescription(BinarySensorEntityDescription):
@@ -48,8 +50,6 @@ class BrandweerroosterBinarySensorEntityDescription(BinarySensorEntityDescriptio
     active_until_fn: (
         Callable[[BrandweerroosterCoordinatorData], datetime | None] | None
     ) = None
-    icon_on: str | None = None
-    icon_off: str | None = None
 
 
 def _active_alert_attributes(
@@ -69,8 +69,6 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[
     BrandweerroosterBinarySensorEntityDescription(
         key="active_alert",
         translation_key="active_alert",
-        icon_on="mdi:alarm-light",
-        icon_off="mdi:alarm-light-outline",
         is_on_fn=lambda data: is_incident_active(
             data.latest_incident, dt_util.utcnow()
         ),
@@ -132,16 +130,6 @@ class BrandweerroosterBinarySensor(BrandweerroosterEntity, BinarySensorEntity):
         if self.coordinator.data is None:
             return None
         return self.entity_description.is_on_fn(self.coordinator.data)
-
-    @property
-    def icon(self) -> str | None:
-        """Return the icon reflecting current on/off state."""
-        state = self.is_on
-        if state is True and self.entity_description.icon_on is not None:
-            return self.entity_description.icon_on
-        if state is False and self.entity_description.icon_off is not None:
-            return self.entity_description.icon_off
-        return self.entity_description.icon
 
     @property
     def entity_picture(self) -> str | None:

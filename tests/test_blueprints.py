@@ -610,11 +610,11 @@ async def test_duty_reminder_blueprint_substitutes_and_loads(
     await hass.async_block_till_done()
 
 
-def test_blueprint_helper_edge_cases(hass: HomeAssistant, tmp_path: Path) -> None:
+async def test_blueprint_helper_edge_cases(hass: HomeAssistant, tmp_path: Path) -> None:
     """Blueprint helpers handle missing translation files, non-dict YAML, and cache."""
     from custom_components.brandweerrooster.blueprints import (  # noqa: PLC0415
+        _async_reset_automation_blueprint_cache,
         _load_blueprint_translations,
-        _reset_automation_blueprint_cache,
         render_blueprint_yaml,
     )
 
@@ -630,11 +630,12 @@ def test_blueprint_helper_edge_cases(hass: HomeAssistant, tmp_path: Path) -> Non
         assert render_blueprint_yaml("list.yaml", "en") == "- item1\n- item2\n"
 
     mock_blueprints = MagicMock()
+    mock_blueprints.async_reset_cache = AsyncMock()
     hass.config.components.add("automation")
     with patch(
         "homeassistant.components.automation.async_get_blueprints",
         return_value=mock_blueprints,
     ):
-        _reset_automation_blueprint_cache(hass)
-    mock_blueprints.async_reset_cache.assert_called_once()
+        await _async_reset_automation_blueprint_cache(hass)
+    mock_blueprints.async_reset_cache.assert_awaited_once()
     hass.config.components.remove("automation")

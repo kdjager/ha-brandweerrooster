@@ -11,7 +11,7 @@ import re
 import time
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 from urllib.parse import urlparse
 
 from homeassistant.const import CONF_HOST, CONF_SCAN_INTERVAL
@@ -1286,19 +1286,37 @@ class BrandweerroosterDataUpdateCoordinator(
     def _raise_action_error(
         self,
         exception: BrandweerroosterApiClientError,
-        action: str,
+        translation_key: str,
     ) -> NoReturn:
         """Translate API client errors from user actions into HomeAssistantError."""
         if isinstance(exception, BrandweerroosterApiClientAuthenticationError):
             self.config_entry.async_start_reauth(self.hass)
-            msg = f"Authentication failed while {action}: {exception}"
-            raise HomeAssistantError(msg) from exception
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="authentication_failed",
+                translation_placeholders={"error": str(exception)},
+            ) from exception
         if isinstance(exception, BrandweerroosterApiClientValidationError):
             details = exception.schedule_warnings or exception.validation_errors
-            msg = f"{exception} ({details})" if details is not None else str(exception)
-            raise HomeAssistantError(msg) from exception
-        msg = f"Failed while {action}: {exception}"
-        raise HomeAssistantError(msg) from exception
+            if details is not None:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="api_validation_error_with_details",
+                    translation_placeholders={
+                        "error": str(exception),
+                        "details": str(details),
+                    },
+                ) from exception
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="api_validation_error",
+                translation_placeholders={"error": str(exception)},
+            ) from exception
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=translation_key,
+            translation_placeholders={"error": str(exception)},
+        ) from exception
 
     async def async_set_availability(  # noqa: PLR0913
         self,
@@ -1314,8 +1332,10 @@ class BrandweerroosterDataUpdateCoordinator(
     ) -> dict[str, Any]:
         """Update membership availability in Brandweerrooster and refresh data."""
         if end_time is not None and duration is not None:
-            msg = "Specify either end_time or duration, not both"
-            raise ServiceValidationError(msg)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="end_time_and_duration_exclusive",
+            )
 
         resolved_start = (
             ensure_local_datetime(start_time)
@@ -1336,8 +1356,10 @@ class BrandweerroosterDataUpdateCoordinator(
             )
 
         if resolved_end <= resolved_start:
-            msg = "End time must be after start time"
-            raise ServiceValidationError(msg)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="end_time_before_start_time",
+            )
 
         membership_id = int(self.config_entry.data[CONF_MEMBERSHIP_ID])
         try:
@@ -1352,7 +1374,7 @@ class BrandweerroosterDataUpdateCoordinator(
                 channel=channel,
             )
         except BrandweerroosterApiClientError as exception:
-            self._raise_action_error(exception, "updating availability")
+            self._raise_action_error(exception, "availability_update_failed")
 
         self._schedule_range_cache.clear()
         await self.async_request_refresh()
@@ -1394,7 +1416,7 @@ class BrandweerroosterDataUpdateCoordinator(
                     end_time=aligned_end,
                 )
             except BrandweerroosterApiClientError as exception:
-                self._raise_action_error(exception, "fetching schedule")
+                self._raise_action_error(exception, "schedule_fetch_failed")
 
             intervals = _extract_list(
                 raw_schedule,
@@ -1422,8 +1444,10 @@ class BrandweerroosterDataUpdateCoordinator(
         latest = self.data.latest_incident if self.data is not None else None
         if incident_id is None:
             if latest is None or not is_incident_active(latest, dt_util.utcnow()):
-                msg = "No active incident available to respond to"
-                raise ServiceValidationError(msg)
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="no_active_incident",
+                )
             target_incident_id = latest.incident_id
         else:
             target_incident_id = incident_id
@@ -1437,7 +1461,7 @@ class BrandweerroosterDataUpdateCoordinator(
                 channel=channel,
             )
         except BrandweerroosterApiClientError as exception:
-            self._raise_action_error(exception, "responding to incident")
+            self._raise_action_error(exception, "incident_response_failed")
 
         resolved_status = (
             _optional_str(result.get("status")) if isinstance(result, dict) else None
@@ -1467,8 +1491,10 @@ class BrandweerroosterDataUpdateCoordinator(
         latest = self.data.latest_incident if self.data is not None else None
         if incident_id is None:
             if latest is None or latest.message_to_speech_url is None:
-                msg = "No text-to-speech URL is available for the latest incident"
-                raise ServiceValidationError(msg)
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="no_tts_url_latest_incident",
+                )
             return latest.message_to_speech_url
 
         if (
@@ -1481,7 +1507,7 @@ class BrandweerroosterDataUpdateCoordinator(
         try:
             raw_incident = await self.client.async_get_incident(incident_id)
         except BrandweerroosterApiClientError as exception:
-            self._raise_action_error(exception, "fetching incident TTS audio")
+            self._raise_action_error(exception, "incident_tts_fetch_failed")
 
         parsed = (
             self._parse_incident_for_entry(raw_incident)
@@ -1489,8 +1515,11 @@ class BrandweerroosterDataUpdateCoordinator(
             else None
         )
         if parsed is None or parsed.message_to_speech_url is None:
-            msg = f"No text-to-speech URL is available for incident {incident_id}"
-            raise ServiceValidationError(msg)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="no_tts_url_for_incident",
+                translation_placeholders={"incident_id": str(incident_id)},
+            )
         return parsed.message_to_speech_url
 
     async def _async_fetch_station_details(
@@ -1574,14 +1603,18 @@ class BrandweerroosterDataUpdateCoordinator(
 
     async def _async_fetch_availability_requirements(
         self, group_id: int
-    ) -> list[dict[str, Any]]:
-        """Fetch station availability requirements, failing softly if unavailable."""
-        return await self._async_fetch_soft_list(
-            self.client.async_get_availability_requirements,
-            "availability_requirements",
-            "availability requirements",
-            group_id,
-        )
+    ) -> list[dict[str, Any]] | None:
+        """Fetch station availability requirements; return None on API failure."""
+        try:
+            raw = await self.client.async_get_availability_requirements()
+        except BrandweerroosterApiClientError as exception:
+            LOGGER.debug(
+                "Could not fetch availability requirements for station %s: %s",
+                group_id,
+                exception,
+            )
+            return None
+        return _extract_list(raw, "availability_requirements")
 
     async def _async_fetch_paginated_list(
         self,
@@ -1719,7 +1752,7 @@ class BrandweerroosterDataUpdateCoordinator(
         now: datetime,
         *,
         current_user: dict[str, Any] | None = None,
-    ) -> dict[int, BrandweerroosterAvailabilityRequirement]:
+    ) -> tuple[dict[int, BrandweerroosterAvailabilityRequirement], frozenset[int]]:
         """Fetch schedules and parse current staffing per availability requirement."""
         filtered = filter_station_availability_requirements(
             raw_requirements,
@@ -1727,11 +1760,16 @@ class BrandweerroosterDataUpdateCoordinator(
             station_task_ids=tasks.keys(),
         )
         if not filtered:
-            return {}
+            return ({}, frozenset())
 
         req_ids = [int(item["id"]) for item in filtered]
         schedules = await asyncio.gather(
             *(self._async_fetch_requirement_schedule(req_id) for req_id in req_ids)
+        )
+        synced_schedule_ids = frozenset(
+            req_id
+            for req_id, raw_schedule in zip(req_ids, schedules, strict=True)
+            if isinstance(raw_schedule, dict)
         )
 
         by_membership_id: dict[int, str] = {}
@@ -1755,7 +1793,7 @@ class BrandweerroosterDataUpdateCoordinator(
             )
             if parsed is not None:
                 parsed_by_id[parsed.requirement_id] = parsed
-        return parsed_by_id
+        return (parsed_by_id, synced_schedule_ids)
 
     async def _async_fetch_incidents_page(self, page: int) -> Any:
         """Fetch one incidents page with a single retry on transient comm errors."""
@@ -1800,9 +1838,9 @@ class BrandweerroosterDataUpdateCoordinator(
                         exception,
                     )
                     return collected, True
-                self._raise_action_error(exception, "fetching incident statistics")
+                self._raise_action_error(exception, "incident_stats_fetch_failed")
             except BrandweerroosterApiClientError as exception:
-                self._raise_action_error(exception, "fetching incident statistics")
+                self._raise_action_error(exception, "incident_stats_fetch_failed")
 
             page_items = _extract_list(raw_page, "incidents")
             if not page_items:
@@ -1924,16 +1962,26 @@ class BrandweerroosterDataUpdateCoordinator(
             )
         except BrandweerroosterApiClientAuthenticationError as exception:
             self._clear_connection_issues()
-            raise ConfigEntryAuthFailed(exception) from exception
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="authentication_failed",
+                translation_placeholders={"error": str(exception)},
+            ) from exception
         except BrandweerroosterApiClientRateLimitError as exception:
             self._report_rate_limit_issue()
             raise UpdateFailed(
-                exception,
+                translation_domain=DOMAIN,
+                translation_key="api_rate_limited",
+                translation_placeholders={"retry_after": str(exception.retry_after)},
                 retry_after=exception.retry_after,
             ) from exception
         except BrandweerroosterApiClientError as exception:
             self._report_communication_error_issue(exception)
-            raise UpdateFailed(exception) from exception
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="api_update_failed",
+                translation_placeholders={"error": str(exception)},
+            ) from exception
 
         groups = _extract_list(groups_raw, "groups")
         schedule = _extract_list(
@@ -1950,24 +1998,36 @@ class BrandweerroosterDataUpdateCoordinator(
         self._sync_station_coordinates_issue(station)
         station_group_ids = resolve_station_group_ids(groups, group_id)
         tasks = parse_tasks(
-            raw_tasks,
+            cast("list[dict[str, Any]]", raw_tasks),
             groups=groups,
             station_group_ids=station_group_ids,
         )
         skills = parse_skills(
-            raw_skills,
+            cast("list[dict[str, Any]]", raw_skills),
             station_group_ids=station_group_ids,
             host=self.host,
         )
-        availability_requirements = await self._async_build_availability_requirements(
-            group_id,
-            raw_requirements,
-            skills,
-            station_group_ids,
-            tasks,
-            now,
-            current_user=user,
-        )
+        typed_requirements = cast("list[dict[str, Any]] | None", raw_requirements)
+        if typed_requirements is None:
+            availability_requirements = (
+                self.data.availability_requirements if self.data is not None else {}
+            )
+            availability_requirements_synced = False
+            synced_requirement_schedule_ids: frozenset[int] = frozenset()
+        else:
+            (
+                availability_requirements,
+                synced_requirement_schedule_ids,
+            ) = await self._async_build_availability_requirements(
+                group_id,
+                typed_requirements,
+                skills,
+                station_group_ids,
+                tasks,
+                now,
+                current_user=user,
+            )
+            availability_requirements_synced = True
 
         for raw_incident in incidents:
             parsed = parse_incident(
@@ -2028,8 +2088,14 @@ class BrandweerroosterDataUpdateCoordinator(
             latest_incident=latest_incident,
             station_group_ids=station_group_ids,
             tasks=tasks,
-            duty_functions=parse_duty_functions(raw_duty_functions),
-            availability_codes=parse_availability_codes(raw_availability_codes),
+            duty_functions=parse_duty_functions(
+                cast("list[dict[str, Any]]", raw_duty_functions)
+            ),
+            availability_codes=parse_availability_codes(
+                cast("list[dict[str, Any]]", raw_availability_codes)
+            ),
             skills=skills,
             availability_requirements=availability_requirements,
+            availability_requirements_synced=availability_requirements_synced,
+            synced_requirement_schedule_ids=synced_requirement_schedule_ids,
         )

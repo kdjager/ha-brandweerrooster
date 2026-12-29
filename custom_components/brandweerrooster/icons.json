@@ -1,0 +1,97 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "active_alert": {
+        "default": "mdi:alarm-light-outline",
+        "state": {
+          "on": "mdi:alarm-light"
+        }
+      }
+    },
+    "button": {
+      "mark_available": {
+        "default": "mdi:calendar-check"
+      },
+      "mark_unavailable": {
+        "default": "mdi:calendar-remove"
+      },
+      "clear_availability_exception": {
+        "default": "mdi:calendar-refresh"
+      },
+      "confirm_incident_response": {
+        "default": "mdi:check-circle"
+      },
+      "decline_incident_response": {
+        "default": "mdi:close-circle"
+      }
+    },
+    "calendar": {
+      "duties": {
+        "default": "mdi:calendar-star"
+      },
+      "availability_calendar": {
+        "default": "mdi:calendar-clock"
+      }
+    },
+    "datetime": {
+      "availability_from": {
+        "default": "mdi:calendar-start"
+      },
+      "availability_to": {
+        "default": "mdi:calendar-end"
+      }
+    },
+    "event": {
+      "incident_alert": {
+        "default": "mdi:bell-ring"
+      }
+    },
+    "sensor": {
+      "availability": {
+        "default": "mdi:account-clock",
+        "state": {
+          "available": "mdi:account-check",
+          "unavailable": "mdi:account-off"
+        }
+      },
+      "latest_incident": {
+        "default": "mdi:fire-truck"
+      },
+      "station_location": {
+        "default": "mdi:fire-station"
+      },
+      "availability_requirement": {
+        "default": "mdi:shield-outline",
+        "state": {
+          "below_required": "mdi:shield-alert",
+          "on_required": "mdi:shield-half-full",
+          "below_buffer": "mdi:shield-half-full",
+          "on_buffer": "mdi:shield-half-full",
+          "above_buffer": "mdi:shield-check"
+        }
+      },
+      "availability_requirement_skill": {
+        "default": "mdi:account-group",
+        "state": {
+          "below_required": "mdi:account-alert",
+          "on_buffer": "mdi:account-check",
+          "above_buffer": "mdi:account-check"
+        }
+      }
+    }
+  },
+  "services": {
+    "set_availability": {
+      "service": "mdi:calendar-edit"
+    },
+    "respond_to_incident": {
+      "service": "mdi:bell-check"
+    },
+    "play_incident_tts": {
+      "service": "mdi:bullhorn"
+    },
+    "get_incident_stats": {
+      "service": "mdi:counter"
+    }
+  }
+}

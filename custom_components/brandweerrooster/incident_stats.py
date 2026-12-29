@@ -13,6 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     DEFAULT_INCIDENT_STATS_PRESET,
+    DOMAIN,
     INCIDENT_STATS_PRESET_365_DAYS,
     INCIDENT_STATS_PRESET_MONTH,
     INCIDENT_STATS_PRESET_WEEK,
@@ -92,8 +93,10 @@ def resolve_stats_date_range(
         )
         resolved_end = _ensure_local(end_time) if end_time is not None else now_local
         if resolved_end <= resolved_start:
-            msg = "End time must be after start time"
-            raise ServiceValidationError(msg)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="end_time_before_start_time",
+            )
         return (resolved_start, resolved_end, "custom")
 
     resolved_preset = preset or DEFAULT_INCIDENT_STATS_PRESET
@@ -114,8 +117,11 @@ def resolve_stats_date_range(
     if resolved_preset == INCIDENT_STATS_PRESET_365_DAYS:
         return (now_local - timedelta(days=365), now_local, resolved_preset)
 
-    msg = f"Unsupported incident stats preset: {resolved_preset}"
-    raise ServiceValidationError(msg)
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="unsupported_incident_stats_preset",
+        translation_placeholders={"preset": str(resolved_preset)},
+    )
 
 
 def page_is_older_than(
@@ -189,6 +195,18 @@ def aggregate_incidents_by_task(  # noqa: PLR0913
         for task_id in unique_task_ids:
             counts_by_task_id[task_id] = counts_by_task_id.get(task_id, 0) + 1
 
+    sorted_task_counts = sorted(
+        counts_by_task_id.items(),
+        key=lambda item: (
+            -item[1],
+            (tasks[item[0]].order if item[0] in tasks else None) is None,
+            tasks[item[0]].order
+            if item[0] in tasks and tasks[item[0]].order is not None
+            else 0,
+            (tasks[item[0]].name if item[0] in tasks else f"Task {item[0]}").lower(),
+            item[0],
+        ),
+    )
     tasks_list = [
         {
             "task_id": task_id,
@@ -201,17 +219,8 @@ def aggregate_incidents_by_task(  # noqa: PLR0913
                 else 0.0
             ),
         }
-        for task_id, count in counts_by_task_id.items()
+        for task_id, count in sorted_task_counts
     ]
-    tasks_list.sort(
-        key=lambda item: (
-            -int(item["count"]),
-            item["order"] is None,
-            int(item["order"]) if item["order"] is not None else 0,
-            str(item["name"]).lower(),
-            int(item["task_id"]),
-        )
-    )
 
     return {
         "start_time": start_time.isoformat(),

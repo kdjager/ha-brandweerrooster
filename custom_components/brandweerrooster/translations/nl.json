@@ -143,6 +143,21 @@
           "above_buffer": "Boven buffer"
         }
       }
+    },
+    "event": {
+      "incident_alert": {
+        "name": "Melding",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "prio1": "Prioriteit 1",
+              "prio2": "Prioriteit 2",
+              "prio3": "Prioriteit 3",
+              "incident_alert": "Melding"
+            }
+          }
+        }
+      }
     }
   },
   "selector": {
@@ -331,6 +346,89 @@
     "station_missing_coordinates": {
       "title": "GPS-coördinaten ontbreken voor kazerne {station_name}",
       "description": "{service_name} heeft geen GPS-coördinaten teruggegeven voor {station_name}. De kazernemarkering, afstand tot het incident en rijroute kunnen niet op kaarten worden getoond totdat de coördinaten in {service_name} zijn ingesteld. Deze melding verdwijnt automatisch zodra de coördinaten beschikbaar zijn."
+    }
+  },
+  "exceptions": {
+    "missing_availability_range": {
+      "message": "Stel zowel 'Beschikbaar vanaf' als 'Beschikbaar tot' in voordat je je beschikbaarheid bijwerkt."
+    },
+    "end_time_and_duration_exclusive": {
+      "message": "Geef óf een eindtijd óf een duur op, niet allebei."
+    },
+    "end_time_before_start_time": {
+      "message": "De eindtijd moet na de begintijd liggen."
+    },
+    "no_active_incident": {
+      "message": "Er is momenteel geen actieve melding om op te reageren."
+    },
+    "no_tts_url_latest_incident": {
+      "message": "Er is geen tekst-naar-spraak-URL beschikbaar voor de laatste melding."
+    },
+    "no_tts_url_for_incident": {
+      "message": "Er is geen tekst-naar-spraak-URL beschikbaar voor melding {incident_id}."
+    },
+    "authentication_failed": {
+      "message": "Authenticatie mislukt: {error}"
+    },
+    "api_validation_error": {
+      "message": "Validatie mislukt: {error}"
+    },
+    "api_validation_error_with_details": {
+      "message": "Validatie mislukt: {error} ({details})"
+    },
+    "availability_update_failed": {
+      "message": "Beschikbaarheid bijwerken mislukt: {error}"
+    },
+    "schedule_fetch_failed": {
+      "message": "Rooster ophalen mislukt: {error}"
+    },
+    "incident_response_failed": {
+      "message": "Reactie op melding versturen mislukt: {error}"
+    },
+    "incident_tts_fetch_failed": {
+      "message": "Tekst-naar-spraak-audio voor melding ophalen mislukt: {error}"
+    },
+    "incident_stats_fetch_failed": {
+      "message": "Meldingsstatistieken ophalen mislukt: {error}"
+    },
+    "api_rate_limited": {
+      "message": "API-limiet bereikt. Opnieuw proberen over {retry_after} seconden."
+    },
+    "api_update_failed": {
+      "message": "Gegevens ophalen van de API mislukt: {error}"
+    },
+    "unsupported_incident_stats_preset": {
+      "message": "Niet-ondersteunde periode-instelling voor meldingsstatistieken: {preset}."
+    },
+    "config_entry_not_found": {
+      "message": "Kazerneconfiguratie '{entry_id}' is niet gevonden."
+    },
+    "config_entry_not_loaded": {
+      "message": "Kazerne '{station_name}' is niet geladen."
+    },
+    "no_loaded_entries": {
+      "message": "Er is geen geladen kazerne geconfigureerd."
+    },
+    "multiple_entries_specify_id": {
+      "message": "Er zijn meerdere kazernes geconfigureerd; geef config_entry_id op."
+    },
+    "device_not_found": {
+      "message": "Kazerneapparaat '{device_id}' is niet gevonden."
+    },
+    "media_invalid_identifier": {
+      "message": "Ongeldige media-identificatie '{identifier}'."
+    },
+    "media_unknown_kind": {
+      "message": "Onbekend mediatype '{kind}'."
+    },
+    "media_station_unavailable": {
+      "message": "Onbekende of niet-geladen kazerne '{entry_id}'."
+    },
+    "media_no_incident_audio": {
+      "message": "Er is geen meldingsaudio beschikbaar voor kazerne '{station_name}'."
+    },
+    "media_no_url_for_incident": {
+      "message": "Er is geen {kind}-audio-URL beschikbaar voor melding {incident_id}."
     }
   }
 }

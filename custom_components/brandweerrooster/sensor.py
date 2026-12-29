@@ -13,15 +13,12 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     AVAILABILITY_AVAILABLE,
     AVAILABILITY_UNAVAILABLE,
-    WARNING_LEVEL_ABOVE_BUFFER,
-    WARNING_LEVEL_BELOW_BUFFER,
-    WARNING_LEVEL_BELOW_REQUIRED,
-    WARNING_LEVEL_ON_BUFFER,
-    WARNING_LEVEL_ON_REQUIRED,
     WARNING_LEVEL_OPTIONS,
 )
 from .coordinator import (
@@ -55,6 +52,8 @@ if TYPE_CHECKING:
         BrandweerroosterCoordinatorData,
         BrandweerroosterSkillStatus,
     )
+
+PARALLEL_UPDATES = 0
 
 MAX_STATE_LENGTH = 255
 
@@ -113,14 +112,12 @@ SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
         translation_key="availability",
         device_class=SensorDeviceClass.ENUM,
         options=[AVAILABILITY_AVAILABLE, AVAILABILITY_UNAVAILABLE],
-        icon="mdi:account-clock",
         value_fn=lambda data: data.availability.state,
         attributes_fn=availability_state_attributes,
     ),
     BrandweerroosterSensorEntityDescription(
         key="latest_incident",
         translation_key="latest_incident",
-        icon="mdi:fire-truck",
         marker_kind=MARKER_KIND_INCIDENT,
         value_fn=_latest_incident_value,
         attributes_fn=_latest_incident_attributes,
@@ -128,7 +125,7 @@ SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
     BrandweerroosterSensorEntityDescription(
         key="station_location",
         translation_key="station_location",
-        icon="mdi:fire-station",
+        entity_category=EntityCategory.DIAGNOSTIC,
         marker_kind=MARKER_KIND_STATION,
         value_fn=_station_location_value,
         attributes_fn=station_location_attributes,
@@ -136,8 +133,74 @@ SENSOR_DESCRIPTIONS: tuple[BrandweerroosterSensorEntityDescription, ...] = (
 )
 
 
+def _parse_dynamic_sensor_unique_id(
+    unique_id: str,
+    prefix: str,
+) -> tuple[int, int | None] | None:
+    """Parse a dynamic requirement or skill sensor unique ID."""
+    if not unique_id.startswith(prefix):
+        return None
+    suffix = unique_id.removeprefix(prefix)
+    if "_skill_" in suffix:
+        req_part, skill_part = suffix.split("_skill_", maxsplit=1)
+        try:
+            return (int(req_part), int(skill_part))
+        except ValueError:
+            return None
+    try:
+        return (int(suffix), None)
+    except ValueError:
+        return None
+
+
+def _async_remove_stale_dynamic_entities(
+    hass: HomeAssistant,
+    entry: BrandweerroosterConfigEntry,
+    *,
+    data: BrandweerroosterCoordinatorData,
+    known_requirements: set[int],
+    known_requirement_skills: set[tuple[int, int]],
+) -> None:
+    """Remove entity registry entries for deleted requirements or skills."""
+    if not data.availability_requirements_synced:
+        return
+
+    entity_registry = er.async_get(hass)
+    prefix = f"{entry.entry_id}_availability_requirement_"
+    current_requirements = data.availability_requirements
+    current_skill_pairs = {
+        (req_id, skill.skill_id)
+        for req_id, req in current_requirements.items()
+        for skill in req.skill_statuses
+    }
+    synced_schedule_ids = data.synced_requirement_schedule_ids
+
+    for reg_entry in list(
+        er.async_entries_for_config_entry(entity_registry, entry.entry_id)
+    ):
+        if reg_entry.domain != "sensor":
+            continue
+        parsed = _parse_dynamic_sensor_unique_id(reg_entry.unique_id, prefix)
+        if parsed is None:
+            continue
+        req_id, skill_id = parsed
+        if skill_id is None:
+            is_stale = req_id not in current_requirements
+        else:
+            is_stale = req_id not in current_requirements or (
+                req_id in synced_schedule_ids
+                and (req_id, skill_id) not in current_skill_pairs
+            )
+        if is_stale:
+            entity_registry.async_remove(reg_entry.entity_id)
+            if skill_id is None:
+                known_requirements.discard(req_id)
+            else:
+                known_requirement_skills.discard((req_id, skill_id))
+
+
 async def async_setup_entry(
-    hass: HomeAssistant,  # noqa: ARG001
+    hass: HomeAssistant,
     entry: BrandweerroosterConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
@@ -154,7 +217,7 @@ async def async_setup_entry(
     known_requirements: set[int] = set()
     known_requirement_skills: set[tuple[int, int]] = set()
 
-    def _async_add_dynamic_entities() -> None:
+    def _async_sync_dynamic_entities() -> None:
         if coordinator.data is None:
             return
         new_entities: list[SensorEntity] = []
@@ -183,33 +246,16 @@ async def async_setup_entry(
                     )
         if new_entities:
             async_add_entities(new_entities)
+        _async_remove_stale_dynamic_entities(
+            hass,
+            entry,
+            data=coordinator.data,
+            known_requirements=known_requirements,
+            known_requirement_skills=known_requirement_skills,
+        )
 
-    _async_add_dynamic_entities()
-    entry.async_on_unload(coordinator.async_add_listener(_async_add_dynamic_entities))
-
-
-def _requirement_icon(level: str | None) -> str:
-    """Return an icon reflecting an availability requirement warning level."""
-    if level == WARNING_LEVEL_BELOW_REQUIRED:
-        return "mdi:shield-alert"
-    if level in (
-        WARNING_LEVEL_ON_REQUIRED,
-        WARNING_LEVEL_BELOW_BUFFER,
-        WARNING_LEVEL_ON_BUFFER,
-    ):
-        return "mdi:shield-half-full"
-    if level == WARNING_LEVEL_ABOVE_BUFFER:
-        return "mdi:shield-check"
-    return "mdi:shield-outline"
-
-
-def _skill_icon(level: str | None) -> str:
-    """Return an icon reflecting a skill staffing warning level."""
-    if level == WARNING_LEVEL_BELOW_REQUIRED:
-        return "mdi:account-alert"
-    if level in (WARNING_LEVEL_ON_BUFFER, WARNING_LEVEL_ABOVE_BUFFER):
-        return "mdi:account-check"
-    return "mdi:account-group"
+    _async_sync_dynamic_entities()
+    entry.async_on_unload(coordinator.async_add_listener(_async_sync_dynamic_entities))
 
 
 class BrandweerroosterRequirementSensor(BrandweerroosterEntity, SensorEntity):
@@ -252,12 +298,6 @@ class BrandweerroosterRequirementSensor(BrandweerroosterEntity, SensorEntity):
         if req is None or req.warning_level not in WARNING_LEVEL_OPTIONS:
             return None
         return req.warning_level
-
-    @property
-    def icon(self) -> str:
-        """Return an icon reflecting the current warning level."""
-        req = self._requirement
-        return _requirement_icon(req.warning_level if req is not None else None)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -327,12 +367,6 @@ class BrandweerroosterRequirementSkillSensor(BrandweerroosterEntity, SensorEntit
         if skill is None or skill.level not in WARNING_LEVEL_OPTIONS:
             return None
         return skill.level
-
-    @property
-    def icon(self) -> str:
-        """Return an icon reflecting the skill's staffing level."""
-        _, skill = self._requirement_and_skill
-        return _skill_icon(skill.level if skill is not None else None)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:

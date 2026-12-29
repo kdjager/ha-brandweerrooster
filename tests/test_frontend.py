@@ -279,5 +279,30 @@ def test_brand_icons_exist_with_expected_dimensions() -> None:
         assert raw.startswith(png_signature), filename
         assert raw[12:16] == b"IHDR", filename
         width, height, _bit_depth, color_type = struct.unpack(">IIBB", raw[16:26])
-        assert (width, height) == expected_dims, filename
+        assert width == expected_dims[0], filename
+        assert height == expected_dims[1], filename
         assert color_type == rgba_color_type, filename
+
+
+def test_brand_logos_exist_with_valid_dimensions() -> None:
+    """Local light and dark landscape brand logos follow HA Brands guidelines."""
+    brand_dir = INTEGRATION_DIR / "brand"
+    png_signature = b"\x89PNG\r\n\x1a\n"
+    rgba_color_type = 6
+
+    def _read_png_meta(filename: str) -> tuple[int, int, int]:
+        raw = (brand_dir / filename).read_bytes()
+        assert raw.startswith(png_signature), filename
+        assert raw[12:16] == b"IHDR", filename
+        width, height, _bit_depth, color_type = struct.unpack(">IIBB", raw[16:26])
+        return (width, height, color_type)
+
+    for base_name in ("logo", "dark_logo"):
+        w1, h1, ct1 = _read_png_meta(f"{base_name}.png")
+        w2, h2, ct2 = _read_png_meta(f"{base_name}@2x.png")
+        assert ct1 == rgba_color_type
+        assert ct2 == rgba_color_type
+        assert w1 > h1
+        assert 128 <= h1 <= 256
+        assert 256 <= h2 <= 512
+        assert (w2, h2) == (w1 * 2, h1 * 2)

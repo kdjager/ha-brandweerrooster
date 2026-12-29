@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+
+set -e
+
+cd "$(dirname "$0")/.."
+
+MYPY_BIN="${MYPY_BIN:-mypy}"
+
+"${MYPY_BIN}" custom_components/brandweerrooster "$@"

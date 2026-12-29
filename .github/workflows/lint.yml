@@ -39,3 +39,44 @@ jobs:
 
       - name: Format
         run: python3 -m ruff format . --check
+
+  frontend:
+    name: "Frontend JS"
+    runs-on: "ubuntu-latest"
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Check JavaScript syntax and custom elements
+        run: |
+          node --version
+          CARD_JS="custom_components/brandweerrooster/frontend/brandweerrooster-card.js"
+          node --check "$CARD_JS"
+          node -e '
+            const fs = require("fs");
+            const src = fs.readFileSync(process.argv[1], "utf8");
+            const expected = [
+              "brandweerrooster-card",
+              "brandweerrooster-card-editor",
+              "brandweerrooster-alert-card",
+              "brandweerrooster-alert-card-editor",
+              "brandweerrooster-map-card",
+              "brandweerrooster-map-card-editor",
+              "brandweerrooster-station-availability-card",
+              "brandweerrooster-station-availability-card-editor",
+              "brandweerrooster-incident-stats-card",
+              "brandweerrooster-incident-stats-card-editor",
+            ];
+            for (const tag of expected) {
+              if (!src.includes(`"${tag}"`)) {
+                throw new Error(`Missing custom element tag: ${tag}`);
+              }
+            }
+            const defineCount = (src.match(/customElements\.define\(/g) || []).length;
+            if (defineCount !== expected.length) {
+              throw new Error(`Expected ${expected.length} customElements.define calls, found ${defineCount}`);
+            }
+            console.log(`Frontend JS OK: ${defineCount} custom elements verified`);
+          ' "$CARD_JS"

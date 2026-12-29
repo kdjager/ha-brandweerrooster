@@ -17,6 +17,7 @@ from homeassistant.const import (
     CONF_PASSWORD,
     CONF_USERNAME,
     STATE_UNAVAILABLE,
+    EntityCategory,
 )
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -159,6 +160,7 @@ async def test_sensors_setup_and_attributes(
 
         station_loc_state = hass.states.get(station_loc_entry.entity_id)
         assert station_loc_state is not None
+        assert station_loc_entry.entity_category is EntityCategory.DIAGNOSTIC
         assert station_loc_state.state == "Kazerne Centrum"
         assert station_loc_state.attributes["latitude"] == 52.3026675
         assert station_loc_state.attributes["longitude"] == 5.0448121
@@ -245,16 +247,12 @@ async def test_sensor_updates_ws_dedup_and_truncation(
 
 
 def test_sensor_none_data_and_station_helpers() -> None:
-    """Sensor classes and helpers handle missing data and above-buffer icon."""
-    from custom_components.brandweerrooster.const import (  # noqa: PLC0415
-        WARNING_LEVEL_ABOVE_BUFFER,
-    )
+    """Sensor classes and helpers handle missing data cleanly."""
     from custom_components.brandweerrooster.sensor import (  # noqa: PLC0415
         SENSOR_DESCRIPTIONS,
         BrandweerroosterRequirementSensor,
         BrandweerroosterRequirementSkillSensor,
         BrandweerroosterSensor,
-        _requirement_icon,
         _station_location_value,
     )
 
@@ -263,7 +261,6 @@ def test_sensor_none_data_and_station_helpers() -> None:
     assert _station_location_value(data) is None
     data.station = {"name": None}
     assert _station_location_value(data) is None
-    assert _requirement_icon(WARNING_LEVEL_ABOVE_BUFFER) == "mdi:shield-check"
 
     coordinator = MagicMock()
     coordinator.config_entry.entry_id = "e1"

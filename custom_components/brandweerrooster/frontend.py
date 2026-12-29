@@ -37,7 +37,7 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
     if hass.http is None or DATA_EXTRA_MODULE_URL not in hass.data:
         return
 
-    if not CARD_FILE_PATH.is_file():
+    if not await hass.async_add_executor_job(CARD_FILE_PATH.is_file):
         LOGGER.warning("Brandweerrooster card file missing at %s", CARD_FILE_PATH)
         return
 

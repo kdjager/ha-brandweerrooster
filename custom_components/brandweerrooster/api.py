@@ -233,17 +233,19 @@ class BrandweerroosterApiClient:
 
     async def async_get_current_user(self) -> dict[str, Any]:
         """Get the currently authenticated user profile and memberships."""
-        return await self._api_wrapper(
+        result: dict[str, Any] = await self._api_wrapper(
             method="GET",
             endpoint="/users/current",
         )
+        return result
 
     async def async_get_groups(self) -> list[dict[str, Any]]:
         """Get all stations and teams visible to the current user."""
-        return await self._api_wrapper(
+        result: list[dict[str, Any]] = await self._api_wrapper(
             method="GET",
             endpoint="/groups",
         )
+        return result
 
     async def async_get_group(self, group_id: int) -> dict[str, Any]:
         """Get full details (including coordinates) for one group/station."""
@@ -278,7 +280,7 @@ class BrandweerroosterApiClient:
         in_hierarchy: bool = True,
     ) -> list[dict[str, Any]]:
         """Get accessible tasks (vehicles/roles), optionally scoped to a station."""
-        return await self._api_wrapper(
+        result: list[dict[str, Any]] = await self._api_wrapper(
             method="GET",
             endpoint=self._build_group_scoped_endpoint(
                 "/tasks",
@@ -286,6 +288,7 @@ class BrandweerroosterApiClient:
                 in_hierarchy=in_hierarchy,
             ),
         )
+        return result
 
     async def async_get_standby_duty_functions(
         self,
@@ -294,7 +297,7 @@ class BrandweerroosterApiClient:
         in_hierarchy: bool = True,
     ) -> list[dict[str, Any]]:
         """Get accessible standby duty functions, optionally scoped to a station."""
-        return await self._api_wrapper(
+        result: list[dict[str, Any]] = await self._api_wrapper(
             method="GET",
             endpoint=self._build_group_scoped_endpoint(
                 "/standby_duty_functions",
@@ -302,6 +305,7 @@ class BrandweerroosterApiClient:
                 in_hierarchy=in_hierarchy,
             ),
         )
+        return result
 
     async def async_get_availability_codes(
         self,
@@ -310,7 +314,7 @@ class BrandweerroosterApiClient:
         in_hierarchy: bool = True,
     ) -> list[dict[str, Any]]:
         """Get accessible availability codes, optionally scoped to a station."""
-        return await self._api_wrapper(
+        result: list[dict[str, Any]] = await self._api_wrapper(
             method="GET",
             endpoint=self._build_group_scoped_endpoint(
                 "/availability_codes",
@@ -318,6 +322,7 @@ class BrandweerroosterApiClient:
                 in_hierarchy=in_hierarchy,
             ),
         )
+        return result
 
     async def async_get_skills(
         self,
@@ -326,7 +331,7 @@ class BrandweerroosterApiClient:
         in_hierarchy: bool = True,
     ) -> list[dict[str, Any]]:
         """Get accessible skills/competencies, optionally scoped to a station."""
-        return await self._api_wrapper(
+        result: list[dict[str, Any]] = await self._api_wrapper(
             method="GET",
             endpoint=self._build_group_scoped_endpoint(
                 "/skills",
@@ -334,6 +339,7 @@ class BrandweerroosterApiClient:
                 in_hierarchy=in_hierarchy,
             ),
         )
+        return result
 
     async def async_get_memberships(
         self,
@@ -354,10 +360,11 @@ class BrandweerroosterApiClient:
             params["in_hierarchy"] = "true" if in_hierarchy else "false"
         if ids:
             params["ids"] = ",".join(str(item) for item in ids)
-        return await self._api_wrapper(
+        result: list[dict[str, Any]] = await self._api_wrapper(
             method="GET",
             endpoint=f"/memberships?{urlencode(params)}",
         )
+        return result
 
     async def async_get_users(
         self,
@@ -378,10 +385,11 @@ class BrandweerroosterApiClient:
             params["in_hierarchy"] = "true" if in_hierarchy else "false"
         if ids:
             params["ids"] = ",".join(str(item) for item in ids)
-        return await self._api_wrapper(
+        result: list[dict[str, Any]] = await self._api_wrapper(
             method="GET",
             endpoint=f"/users?{urlencode(params)}",
         )
+        return result
 
     async def async_get_availability_requirements(
         self,
@@ -398,10 +406,11 @@ class BrandweerroosterApiClient:
         endpoint = "/availability_requirements"
         if params:
             endpoint = f"{endpoint}?{urlencode(params)}"
-        return await self._api_wrapper(
+        result: list[dict[str, Any]] = await self._api_wrapper(
             method="GET",
             endpoint=endpoint,
         )
+        return result
 
     @staticmethod
     def _align_day_range(
@@ -468,11 +477,12 @@ class BrandweerroosterApiClient:
     ) -> list[dict[str, Any]]:
         """Get recent and active incidents."""
         params = urlencode({"page": page, "per_page": per_page})
-        return await self._api_wrapper(
+        result: list[dict[str, Any]] = await self._api_wrapper(
             method="GET",
             endpoint=f"/incidents?{params}",
             request_timeout=10 if request_timeout is None else request_timeout,
         )
+        return result
 
     async def async_get_membership_schedule(
         self,
@@ -493,10 +503,11 @@ class BrandweerroosterApiClient:
                 "end_time": end.isoformat(),
             }
         )
-        return await self._api_wrapper(
+        result: dict[str, Any] | list[dict[str, Any]] = await self._api_wrapper(
             method="GET",
             endpoint=f"/memberships/{membership_id}/combined_schedule?{params}",
         )
+        return result
 
     async def async_create_schedule_exception(  # noqa: PLR0913
         self,

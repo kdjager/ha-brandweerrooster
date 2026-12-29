@@ -201,6 +201,8 @@ class BrandweerroosterCoordinatorData:
     availability_requirements: dict[int, BrandweerroosterAvailabilityRequirement] = (
         field(default_factory=dict)
     )
+    availability_requirements_synced: bool = False
+    synced_requirement_schedule_ids: frozenset[int] = field(default_factory=frozenset)
 
 
 @dataclass
