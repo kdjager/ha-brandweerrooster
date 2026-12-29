@@ -1754,13 +1754,13 @@ class BrandweerroosterDataUpdateCoordinator(
 
     async def _async_build_availability_requirements(  # noqa: PLR0913
         self,
+        *,
         group_id: int,
         raw_requirements: list[dict[str, Any]],
         skills: dict[int, BrandweerroosterSkill],
         station_group_ids: frozenset[int],
         tasks: dict[int, BrandweerroosterTask],
         now: datetime,
-        *,
         current_user: dict[str, Any] | None = None,
     ) -> tuple[dict[int, BrandweerroosterAvailabilityRequirement], frozenset[int]]:
         """Fetch schedules and parse current staffing per availability requirement."""
@@ -2031,12 +2031,12 @@ class BrandweerroosterDataUpdateCoordinator(
                 availability_requirements,
                 synced_requirement_schedule_ids,
             ) = await self._async_build_availability_requirements(
-                group_id,
-                typed_requirements,
-                skills,
-                station_group_ids,
-                tasks,
-                now,
+                group_id=group_id,
+                raw_requirements=typed_requirements,
+                skills=skills,
+                station_group_ids=station_group_ids,
+                tasks=tasks,
+                now=now,
                 current_user=user,
             )
             availability_requirements_synced = True

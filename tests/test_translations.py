@@ -97,8 +97,39 @@ def test_services_yaml_matches_registered_services() -> None:
 
 
 _PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z0-9_]+)\}")
+_SINGLE_QUOTED_PLACEHOLDER_RE = re.compile(r"'\{[^}]+\}'")
 _EXC_KEY_RE = re.compile(r'translation_domain=DOMAIN,\s*translation_key="([a-z0-9_]+)"')
 _RAISE_ACTION_KEY_RE = re.compile(r'_raise_action_error\(\s*\w+,\s*"([a-z0-9_]+)"\s*\)')
+
+
+def _collect_string_values(
+    data: dict[str, Any], prefix: str = ""
+) -> list[tuple[str, str]]:
+    """Recursively collect dotted key paths and string values from a mapping."""
+    items: list[tuple[str, str]] = []
+    for key, value in data.items():
+        path = f"{prefix}.{key}" if prefix else key
+        if isinstance(value, dict):
+            items.extend(_collect_string_values(value, path))
+        elif isinstance(value, str):
+            items.append((path, value))
+    return items
+
+
+def test_translations_have_no_single_quoted_placeholders() -> None:
+    """Reject placeholders wrapped in single quotes (Hassfest rule)."""
+    for rel_path in (
+        Path("strings.json"),
+        Path("translations") / "en.json",
+        Path("translations") / "nl.json",
+    ):
+        data = json.loads((COMPONENT_DIR / rel_path).read_text(encoding="utf-8"))
+        offending = [
+            f"{rel_path}:{path}: {value!r}"
+            for path, value in _collect_string_values(data)
+            if _SINGLE_QUOTED_PLACEHOLDER_RE.search(value)
+        ]
+        assert not offending, f"Single-quoted placeholders found: {offending}"
 
 
 def test_exception_translations_and_placeholder_parity() -> None:

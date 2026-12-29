@@ -908,7 +908,13 @@ async def test_stale_dynamic_sensors_cleanup_and_outage_safety(
 
         # Removing requirement 501 removes both requirement and remaining skill sensor.
         await _verify_requirement_removal_and_readd(
-            hass, entry, client, ent_reg, req_uid, bv_uid, ch_uid
+            hass,
+            entry,
+            client,
+            ent_reg,
+            req_uid=req_uid,
+            bv_uid=bv_uid,
+            ch_uid=ch_uid,
         )
 
 
@@ -917,6 +923,7 @@ async def _verify_requirement_removal_and_readd(  # noqa: PLR0913
     entry: MockConfigEntry,
     client: MagicMock,
     ent_reg: er.EntityRegistry,
+    *,
     req_uid: str,
     bv_uid: str,
     ch_uid: str,

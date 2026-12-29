@@ -404,10 +404,10 @@
       "message": "Niet-ondersteunde periode-instelling voor meldingsstatistieken: {preset}."
     },
     "config_entry_not_found": {
-      "message": "Kazerneconfiguratie '{entry_id}' is niet gevonden."
+      "message": "Kazerneconfiguratie {entry_id} is niet gevonden."
     },
     "config_entry_not_loaded": {
-      "message": "Kazerne '{station_name}' is niet geladen."
+      "message": "Kazerne {station_name} is niet geladen."
     },
     "no_loaded_entries": {
       "message": "Er is geen geladen kazerne geconfigureerd."
@@ -416,19 +416,19 @@
       "message": "Er zijn meerdere kazernes geconfigureerd; geef config_entry_id op."
     },
     "device_not_found": {
-      "message": "Kazerneapparaat '{device_id}' is niet gevonden."
+      "message": "Kazerneapparaat {device_id} is niet gevonden."
     },
     "media_invalid_identifier": {
-      "message": "Ongeldige media-identificatie '{identifier}'."
+      "message": "Ongeldige media-identificatie {identifier}."
     },
     "media_unknown_kind": {
-      "message": "Onbekend mediatype '{kind}'."
+      "message": "Onbekend mediatype {kind}."
     },
     "media_station_unavailable": {
-      "message": "Onbekende of niet-geladen kazerne '{entry_id}'."
+      "message": "Onbekende of niet-geladen kazerne {entry_id}."
     },
     "media_no_incident_audio": {
-      "message": "Er is geen meldingsaudio beschikbaar voor kazerne '{station_name}'."
+      "message": "Er is geen meldingsaudio beschikbaar voor kazerne {station_name}."
     },
     "media_no_url_for_incident": {
       "message": "Er is geen {kind}-audio-URL beschikbaar voor melding {incident_id}."

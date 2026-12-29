@@ -404,10 +404,10 @@
       "message": "Unsupported incident statistics preset: {preset}."
     },
     "config_entry_not_found": {
-      "message": "Station configuration '{entry_id}' was not found."
+      "message": "Station configuration {entry_id} was not found."
     },
     "config_entry_not_loaded": {
-      "message": "Station '{station_name}' is not loaded."
+      "message": "Station {station_name} is not loaded."
     },
     "no_loaded_entries": {
       "message": "No loaded station is configured."
@@ -416,19 +416,19 @@
       "message": "Multiple stations are configured; please specify config_entry_id."
     },
     "device_not_found": {
-      "message": "Station device '{device_id}' was not found."
+      "message": "Station device {device_id} was not found."
     },
     "media_invalid_identifier": {
-      "message": "Invalid media identifier '{identifier}'."
+      "message": "Invalid media identifier {identifier}."
     },
     "media_unknown_kind": {
-      "message": "Unknown media type '{kind}'."
+      "message": "Unknown media type {kind}."
     },
     "media_station_unavailable": {
-      "message": "Unknown or unloaded station '{entry_id}'."
+      "message": "Unknown or unloaded station {entry_id}."
     },
     "media_no_incident_audio": {
-      "message": "No incident audio is available for station '{station_name}'."
+      "message": "No incident audio is available for station {station_name}."
     },
     "media_no_url_for_incident": {
       "message": "No {kind} audio URL is available for incident {incident_id}."
